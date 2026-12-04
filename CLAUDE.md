@@ -4,20 +4,29 @@ Context for working in this repository.
 
 ## What it is
 
-The shared GitHub Actions workflows for all of chrispivonka's repositories. Read
-`docs/PRINCIPLES.md` first: every change has to fit it, and new stacks, hosts or tools are added
-the way principle 14 describes. `docs/onboarding.md` has the plan for each consumer repository.
+The CI/CD pipeline for all of chrispivonka's repositories. Read `docs/PRINCIPLES.md` first:
+every change has to fit it, and new stacks, hosts or tools are added the way principle 15
+describes. `docs/onboarding.md` has the plan for each consumer repository.
 
 ## How it's put together
 
-- `.github/workflows/*.yml` with `on: workflow_call` are the public API. Consumers call them at
-  `@v1`. `pipeline.yml` and `merge-when-green.yml` are this repository's own pipeline, which
-  calls the reusable workflows by path, so pull requests test them as changed.
+- Consumers call three workflows at `@v1`: `pipeline.yml` (everything from CI to production),
+  `auto-merge.yml` and `run-task.yml`. Their caller files are `templates/`, identical in every
+  repository except `pipeline.yml`'s `with:`. `self.yml` and `merge-when-green.yml` are this
+  repository's own callers; `self.yml` calls `./.github/workflows/pipeline.yml` by path, so
+  pull requests test the workflows as changed.
+- `pipeline.yml` composes `ci.yml`, `release.yml`, `publish-release-assets.yml` and
+  `deploy.yml` with `uses: ./.github/workflows/...`. Inside a reusable workflow called from
+  another repository, `./` resolves to *this* repository at the running commit (verified live;
+  see docs/maintaining.md). The stages never vary by stack: CI detects what to check, and
+  deployments are declared in the `deploy` input.
+- `scripts/plan.sh` turns the `deploy` input into fully resolved deployments using
+  `scripts/deploy/targets.yml` (options, defaults, fixed settings per target). `deploy.yml` runs
+  one job shape for all of them and calls `scripts/deploy/<target>.sh` for the host-specific
+  step. Change a target's options in `targets.yml`, never as special cases in the workflow.
 - Reusable workflows check out this repository at `job.workflow_sha` into `.git/gha-toolkit`
   (inside `.git` so the caller's linters never see it) and use `scripts/` and
-  `actions/setup-project` from there. Don't reference the composite action as
-  `chrispivonka/github-actions/actions/...@v1`: that would decouple it from the workflow's
-  commit.
+  `actions/setup-project` from there.
 - Logic of any size goes in `scripts/*.sh` (bash 5, `source lib.sh`, `set -euo pipefail`),
   which keeps YAML to orchestration and makes the logic testable in `scripts/tests/run.sh`.
 - Values only reach `run:` through `env:`; never put `${{ }}` expressions inside shell code.
@@ -29,7 +38,9 @@ the way principle 14 describes. `docs/onboarding.md` has the plan for each consu
   appears in several files, so update every occurrence.
 - Every job: `runs-on: ubuntu-24.04`, `timeout-minutes`, explicit `permissions`. Workflows
   start with `permissions: {}`.
-- New or changed inputs need a `description`; then run `scripts/gen-reference.sh`.
+- `pipeline.yml` declares every `ci.yml` input unchanged and passes it through (a test checks).
+- New or changed inputs or target options need a `description`; then run
+  `scripts/gen-reference.sh`.
 - Commit and PR titles are Conventional Commits; they decide this repository's releases.
 
 ## Checking a change

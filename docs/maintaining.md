@@ -2,9 +2,9 @@
 
 ## How a change ships
 
-Same as everywhere else: a pull request with a Conventional Commit title, `ci / CI passed`,
+Same as everywhere else: a pull request with a Conventional Commit title, `pipeline / ci / CI passed`,
 squash merge. On `main`, a release-worthy merge creates `vX.Y.Z` and the pipeline moves the
-major tag (`v1`) to it, which is when every repository picks the change up. So:
+major tag (`v1`) to it (`major-tag: true`), which is when every repository picks the change up. So:
 
 - `fix:` / `feat:` for anything that changes what callers get;
 - `docs:` / `chore:` / `ci:` for changes that shouldn't move `v1`;
@@ -38,20 +38,30 @@ scripts/gen-reference.sh                      # after changing any workflow's in
 
 ## Adding a stack or a host
 
-See principle 14 in [PRINCIPLES.md](PRINCIPLES.md). For a stack: detection in
-`scripts/detect.sh`, a job in `ci.yml` (added to the `ci-passed` job's `needs`), setup in
-`actions/setup-project` and `scripts/project-info.sh`, and a sample in `tests/fixtures/`. For a
-host: `deploy-<host>.yml` modelled on the existing deploy workflows (environment, concurrency,
-toolkit checkout, `export-env.sh`, URL output, preview comment), plus a template.
+See principle 15 in [PRINCIPLES.md](PRINCIPLES.md).
+
+- **A stack:** detection in `scripts/detect.sh`, a job in `ci.yml` (added to the `ci-passed`
+  job's `needs`), setup in `actions/setup-project` and `scripts/project-info.sh`, and a sample in
+  `tests/fixtures/`.
+- **A host:** a target in `scripts/deploy/targets.yml` (its options, defaults and fixed
+  settings), `scripts/deploy/<target>.sh` (runs in the deployment's path, reads options with
+  `opt`, writes the `url` output), and tests in `scripts/tests/run.sh`. If it needs a step the
+  shared deploy job doesn't have yet (credentials, a toolchain), add it to `deploy.yml` behind a
+  fixed setting, so every target keeps the same sequence of steps. Then regenerate the reference.
 
 ## Follow-ups to revisit
 
 - **actionlint and `job.workflow_*`.** `.github/actionlint.yaml` ignores two "unknown property"
   errors because actionlint doesn't know `job.workflow_sha` and `job.workflow_repository` yet.
   Remove the ignore once it does.
-- **`uses: $/...`.** GitHub's self-repository syntax (July 2026) might replace the toolkit
-  checkout for the composite action. Before switching, confirm that inside a reusable workflow
-  called from another repository it resolves to *this* repository at the called commit.
-- **Behaviour to watch on the first live runs:** `run-task.yml` with no `environment`
-  (`environment: ''`), and auto-merge of Dependabot pull requests (Dependabot-triggered runs
-  only see Dependabot secrets, which is why bootstrap stores the app key there too).
+- **`uses: $/...`.** A live probe (2026-12-04, a reusable workflow in this repository called
+  from another repository) showed that `$/` and `./` both resolve to this repository at the
+  running commit, for nested reusable workflows and for composite actions; a `$/` action also
+  gets the whole repository (its `scripts/` are reachable from `github.action_path`).
+  `pipeline.yml` uses `./` because actionlint 1.7.12 rejects `$/`. Once actionlint supports
+  it, switch, and consider loading `actions/setup-project` through `$/` too.
+- **Behaviour to watch on the first live runs:** each deployment target's first real deploy
+  (they were checked against the tools' sources, not run), `run-task.yml` with no
+  `environment` (`environment: ''`), and auto-merge of Dependabot pull requests
+  (Dependabot-triggered runs only see Dependabot secrets, which is why bootstrap stores the
+  app key there too, and why previews skip Dependabot pull requests).

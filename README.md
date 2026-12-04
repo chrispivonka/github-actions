@@ -1,75 +1,68 @@
 # github-actions
 
-Shared GitHub Actions workflows for all of [chrispivonka](https://github.com/chrispivonka)'s
-repositories: checks, releases, deployments, scheduled jobs and auto-merge, set up the same way
-everywhere.
+The CI/CD pipeline for all of [chrispivonka](https://github.com/chrispivonka)'s repositories:
+checks, releases, deployments, scheduled jobs and auto-merge. Every repository runs the same
+pipeline; only the steps inside each stage change with the stack.
 
 - **[Principles](docs/PRINCIPLES.md)**: the rules everything here follows, and how to extend it.
 - **[Onboarding](docs/onboarding.md)**: moving a repository over, configuration names, and the
   plan for each repository.
-- **[Reference](docs/reference.md)**: every workflow's inputs and outputs (generated).
+- **[Reference](docs/reference.md)**: every input and every deployment target's options
+  (generated).
 - **[Maintaining](docs/maintaining.md)**: releasing this repository, updating pins, testing.
 
 ## How a repository works with it
 
 ```text
-pull request ──► CI ──► "ci / CI passed" ──► preview deploy (own URL, posted on the PR)
+pull request ──► plan ──► CI ──► "pipeline / ci / CI passed" ──► preview deploys (URLs on the PR)
                                     │
                     owner / Dependabot patch+minor / automation PR: merges itself when green
                     anyone else: waits for the owner's approval
                                     ▼
-merge to main ──► CI ──► release? ──yes──► vX.Y.Z tag + GitHub Release ──► production deploy
-                         (feat, fix, perf, refactor, revert, breaking)
-                         no (docs, chore, ci, ...) ──► nothing ships
+merge to main ──► plan ──► CI ──► release? ──yes──► vX.Y.Z tag + GitHub Release ──► production deploys
+                                  (feat, fix, perf, refactor, revert, breaking)
+                                  no (docs, chore, ci, ...) ──► nothing ships
 
-manual run ──► redeploy any release tag to production (rollback)
+PR closed ──► preview clean-up          manual run ──► redeploy any release tag (rollback)
 ```
 
-A repository's whole setup is `.github/workflows/pipeline.yml` (from a [template](templates/)),
-`.github/workflows/merge-when-green.yml`, `.github/dependabot.yml`, and its settings, which
-`bootstrap/bootstrap-repo.sh` applies.
+The stages never change. What runs inside them does:
+
+| Stage | Same everywhere | Fitted to the repository |
+|---|---|---|
+| Plan | validates `with:`, resolves deployments | |
+| CI | PR title, secrets, new vulnerabilities, workflow lint, one required check | detected: Node (npm/pnpm/bun), Python (uv), Go, shell, Docker, Compose, CloudFormation/SAM; opt-in: Playwright, Lighthouse, links, custom commands |
+| Release | SemVer tag and notes from Conventional Commits | optional: attached files, components, major tag |
+| Deploy | one job for every deployment: settings → toolchains → credentials → build → deploy → post-deploy → URL | declared: `aws-s3-site`, `aws-sam`, `cloudflare-workers`, `vercel`, `github-pages`, `script` |
+
+A repository's whole setup is `.github/workflows/pipeline.yml`, `merge-when-green.yml` and
+`.github/dependabot.yml` (all from [`templates/`](templates/)), plus its settings, which
+`bootstrap/bootstrap-repo.sh` applies. The pipeline file is the same in every repository
+except for `with:`:
 
 ```yaml
-# .github/workflows/pipeline.yml (excerpt)
 jobs:
-  ci:
-    uses: chrispivonka/github-actions/.github/workflows/ci.yml@v1
-    permissions:
-      contents: read
-  release:
-    needs: ci
-    if: github.event_name == 'push'
-    uses: chrispivonka/github-actions/.github/workflows/release.yml@v1
-    permissions:
-      contents: write
-  production:
-    needs: release
-    if: ${{ !cancelled() && !failure() && (needs.release.outputs.created == 'true' || github.event_name == 'workflow_dispatch') }}
-    uses: chrispivonka/github-actions/.github/workflows/deploy-cloudflare-workers.yml@v1
-    permissions:
-      contents: read
-      pull-requests: write
-    with:
-      environment: production
-      ref: ${{ inputs.ref || needs.release.outputs.sha }}
+  pipeline:
+    uses: chrispivonka/github-actions/.github/workflows/pipeline.yml@v1
+    permissions: { ... }
     secrets: inherit
+    with:
+      deploy: |
+        - target: aws-sam
+          path: api
+        - target: aws-s3-site
+          path: site
+      lighthouse: true
 ```
 
 ## Workflows
 
-| Workflow | What it does |
-|---|---|
-| [`ci.yml`](.github/workflows/ci.yml) | Detects the stacks in a repository and runs their checks: Node (npm, pnpm, bun), Python (uv), Go, shell, Docker, Compose, CloudFormation/SAM; always PR-title, secret, dependency-vulnerability and workflow checks; opt-in Playwright, Lighthouse and link checks. Ends in the one required check. |
-| [`release.yml`](.github/workflows/release.yml) | SemVer tag and GitHub Release from Conventional Commits, when something release-worthy merged. Supports components in monorepos. |
-| [`publish-release-assets.yml`](.github/workflows/publish-release-assets.yml) | Builds files, attaches them with checksums (and provenance on public repositories), publishes the release. |
-| [`deploy-aws-s3-site.yml`](.github/workflows/deploy-aws-s3-site.yml) | Static site to S3 + CloudFront, optionally deploying its CloudFormation stack first. |
-| [`deploy-aws-sam.yml`](.github/workflows/deploy-aws-sam.yml) | AWS SAM / CloudFormation applications. |
-| [`deploy-cloudflare-workers.yml`](.github/workflows/deploy-cloudflare-workers.yml) | Cloudflare Workers: per-PR preview URLs, Neon branch per PR, D1 migrations, secret sync. |
-| [`deploy-vercel.yml`](.github/workflows/deploy-vercel.yml) | Vercel from Actions, with environment sync and per-PR previews. |
-| [`deploy-github-pages.yml`](.github/workflows/deploy-github-pages.yml) | GitHub Pages via Actions. |
-| [`deploy-script.yml`](.github/workflows/deploy-script.yml) | Any other host, through the repository's own deploy command. |
-| [`run-task.yml`](.github/workflows/run-task.yml) | Scheduled/manual jobs; file changes become a bot pull request; failures tracked in an issue. |
-| [`auto-merge.yml`](.github/workflows/auto-merge.yml) | Merges eligible pull requests as soon as the pipeline is green. |
+| Workflow | Called by | What it does |
+|---|---|---|
+| [`pipeline.yml`](.github/workflows/pipeline.yml) | every repository's `pipeline.yml` | The pipeline: plan, CI, release, deploys, clean-up. |
+| [`auto-merge.yml`](.github/workflows/auto-merge.yml) | every repository's `merge-when-green.yml` | Merges eligible pull requests as soon as the pipeline is green. |
+| [`run-task.yml`](.github/workflows/run-task.yml) | scheduled jobs (`templates/task.yml`) | Runs a command; file changes become a bot pull request; failures are tracked in an issue. |
+| [`ci.yml`](.github/workflows/ci.yml), [`release.yml`](.github/workflows/release.yml), [`publish-release-assets.yml`](.github/workflows/publish-release-assets.yml), [`deploy.yml`](.github/workflows/deploy.yml) | `pipeline.yml` | Its stages. Internal: they may change within a major version. |
 
 ## Versioning
 
@@ -79,10 +72,12 @@ pipeline passes; breaking changes ship as `v2`.
 ## Layout
 
 ```text
-.github/workflows/   reusable workflows (the public API) + this repository's own pipeline
+.github/workflows/   pipeline.yml and its stages, auto-merge, run-task, and this repository's
+                     own pipeline (self.yml)
 actions/             composite action shared by the workflows (setup-project)
-scripts/             the workflows' helper scripts, tool pins, and tests
-templates/           caller workflows to copy into repositories
+scripts/             the logic behind the workflows (deploy targets in scripts/deploy/), tool
+                     pins, and tests
+templates/           the files every repository copies
 bootstrap/           repository setup script, rulesets, AWS OIDC CloudFormation
 tests/fixtures/      sample projects that CI runs against itself
 docs/                principles, onboarding, reference, maintenance

@@ -37,3 +37,6 @@ words() { tr ',\n\t' '   ' <<<"${1:-}" | xargs -n1 2>/dev/null || true; }
 
 # is_valid_env_name NAME — true for names usable as environment variables.
 is_valid_env_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+
+# opt NAME — an option of the deployment in $DEPLOYMENT (resolved by plan.sh), as a string.
+opt() { jq -r --arg k "$1" 'if has($k) then .[$k] | tostring else "" end' <<<"${DEPLOYMENT:?}"; }

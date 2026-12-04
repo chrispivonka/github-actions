@@ -1,17 +1,16 @@
-# CI for any repository.
+# CI for any repository. Called by pipeline.yml.
 #
 # Detects what the repository contains and runs only the checks that apply. The last job,
-# "CI passed", is the single required status check (the caller's job id `ci` makes its
-# full name "ci / CI passed"). On pull requests, Node/Python/Go/Docker projects the PR
-# doesn't touch are skipped; the gate treats skipped jobs as fine.
+# "CI passed", is the single required status check ("pipeline / ci / CI passed" in callers).
+# On pull requests, Node/Python/Go/Docker projects the PR doesn't touch are skipped; the gate
+# treats skipped jobs as fine.
 #
 # Always:      PR title (Conventional Commits), secret scan (gitleaks), new dependency
 #              vulnerabilities (OSV-Scanner), workflow lint (actionlint + zizmor)
 # Detected:    Node (package.json + lockfile), Python (pyproject.toml), Go (go.mod),
 #              shell scripts, Dockerfiles, Compose files, CloudFormation/SAM templates
 # Opt-in:      Playwright end-to-end tests, Lighthouse, link check, custom commands
-#
-# Caller permissions: contents: read
+
 name: CI
 
 on:

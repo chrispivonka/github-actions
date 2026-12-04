@@ -6,9 +6,9 @@ rules:
         "chrispivonka/github-actions/*": ref-pin
         "*": hash-pin
   self-repository:
-    # The reusable workflows load their composite action from a checkout of this repository
-    # made at exactly job.workflow_sha (.git/gha-toolkit), so `./.git/gha-toolkit/...` is
-    # pinned to the same commit as the calling workflow. The newer `$/...` syntax isn't used
-    # until its behaviour for cross-repository reusable workflows is verified (see
-    # docs/maintaining.md).
+    # It suggests `$/...` for same-repository references. A live probe (2026-12-04) confirmed
+    # that `./` and `$/` resolve identically inside a reusable workflow called from another
+    # repository: this repository, at the commit that is running. `./` stays because
+    # actionlint 1.7.12 rejects `$/` (and, with `./`, type-checks the nested calls' inputs).
+    # Switch once actionlint supports `$/` (see docs/maintaining.md).
     disable: true

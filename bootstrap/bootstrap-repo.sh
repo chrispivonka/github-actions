@@ -7,7 +7,7 @@
 # Options:
 #   --app-id ID            automation GitHub App's ID (enables auto-merge and bot PRs)
 #   --app-key-file PATH    the App's private key (.pem); stored as a secret, never printed
-#   --required-check NAME  required status check (default "ci / CI passed")
+#   --required-check NAME  required status check (default "pipeline / ci / CI passed")
 #   --pages                set GitHub Pages to deploy from GitHub Actions
 #   --dry-run              print what would change without changing anything
 #
@@ -26,7 +26,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo="" app_id="" app_key="" required_check="ci / CI passed" pages=false dry=false
+repo="" app_id="" app_key="" required_check="pipeline / ci / CI passed" pages=false dry=false
 while (($#)); do
   case $1 in
     --app-id) app_id=$2; shift 2 ;;
@@ -129,8 +129,8 @@ fi
 cat <<EOF
 
 Next steps for $repo:
-  1. Copy a pipeline from templates/ to .github/workflows/pipeline.yml, plus
-     templates/common/merge-when-green.yml and templates/common/dependabot.yml.
+  1. Copy templates/pipeline.yml to .github/workflows/pipeline.yml (set its `with:`), plus
+     templates/merge-when-green.yml and templates/dependabot.yml.
   2. Put deploy settings on the environments (variables) and secrets (see docs/onboarding.md).
   3. Make sure the automation app is installed on this repository.
 EOF

@@ -1,5 +1,9 @@
 # Moving a repository onto the shared workflows
 
+Every repository gets the same pipeline. What differs between them is only the `with:` block of
+`pipeline.yml`: which deployments it has, and a few opt-ins. CI needs no configuration; it
+detects the repository's languages and tools.
+
 ## Checklist
 
 1. **Bootstrap the repository settings** (idempotent; `--dry-run` shows what would change):
@@ -10,19 +14,21 @@
 
    Make sure the automation GitHub App is installed on the repository.
 
-2. **Copy the workflow files** into `.github/workflows/`:
-   - `templates/<archetype>/pipeline.yml` (see the table below), adjusted for the repository;
-   - `templates/common/merge-when-green.yml`;
-   - and `templates/common/dependabot.yml` into `.github/dependabot.yml`, keeping the
-     ecosystems the repository uses.
+2. **Copy the workflow files**, unchanged apart from `with:`:
+   - `templates/pipeline.yml` into `.github/workflows/pipeline.yml`, with the repository's
+     `with:` from the plan below;
+   - `templates/merge-when-green.yml` into `.github/workflows/`;
+   - `templates/dependabot.yml` into `.github/dependabot.yml`, keeping the ecosystems the
+     repository uses;
+   - for scheduled jobs, `templates/task.yml` into `.github/workflows/<task>.yml`.
 
    Delete the repository's old workflows in the same pull request.
 
 3. **Make the repository fit the conventions** if it doesn't yet:
    - a committed lockfile and a pinned runtime version (`.nvmrc`, `packageManager`,
      `.python-version`, `go.mod`);
-   - `package.json` scripts with the standard names (`lint`, `test`, `build`, ...), or pass
-     `node-checks` to `ci.yml`;
+   - `package.json` scripts with the standard names (`lint`, `test`, `build`, ...), or set
+     `node-checks`;
    - Python on uv (`uv init` / `uv lock`) instead of bare `requirements.txt`.
 
 4. **Move configuration onto the environments** (names below). For AWS, deploy
@@ -37,21 +43,19 @@
 6. **Open the pull request with a Conventional Commit title**, e.g.
    `ci: move to chrispivonka/github-actions v1`. It merges itself once green.
 
-## Which template
+## What goes in `with:`
 
-| Archetype | Use for |
+All of it is optional; a repository that only needs CI and releases has no `with:` at all.
+[reference.md](reference.md) lists every input and every deployment option.
+
+| Input | For |
 |---|---|
-| `ci-only` | Code that isn't released or deployed |
-| `library` | Releases with downloadable files (packages, scripts, PDFs) |
-| `static-site-aws` | Static sites on S3 + CloudFront |
-| `aws-sam` | Serverless back ends on AWS SAM (one or more stacks) |
-| `cloudflare-workers` | Cloudflare Workers, with per-PR previews (and optional Neon branches) |
-| `vercel` | Vercel projects, with per-PR previews |
-| `github-pages` | GitHub Pages sites |
-| `scheduled-task` | Scheduled or manual jobs (add alongside any of the above) |
-
-Repositories with several parts combine jobs from more than one template in a single
-`pipeline.yml` (for example a static site plus SAM stacks).
+| `deploy` | Where the repository deploys: a YAML list, one entry per deployment, each a `target` (`aws-s3-site`, `aws-sam`, `cloudflare-workers`, `vercel`, `github-pages`, `script`) plus that target's options. Deployments run in parallel. |
+| `release-assets`, `release-files` | Files built and attached to every release (packages, scripts, PDFs). |
+| `release-components` | Repositories that version parts separately (`www-v1.2.0`, `db-v0.3.0`). |
+| `release: false` | Repositories that should never create releases. |
+| `major-tag` | Repositories that publish GitHub Actions (moves `v1` to each release). |
+| `e2e`, `e2e-browsers`, `lighthouse`, `link-check`, `custom-checks`, `node-checks`, `exclude`, `docker-build` | CI extras and adjustments. |
 
 ## Configuration names
 
@@ -60,41 +64,39 @@ uses them (`production`, `preview`); values shared by both can live at repositor
 
 | Name | Kind | Used by |
 |---|---|---|
-| `AWS_ROLE_ARN` | variable | every AWS deploy (OIDC role to assume) |
-| `AWS_REGION` | variable | AWS deploys (default `us-east-1`) |
-| `S3_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`, `SITE_URL` | variables | `deploy-aws-s3-site` (unless the stack outputs `BucketName`, `DistributionId`, `SiteUrl`) |
-| `CLOUDFLARE_ACCOUNT_ID` | variable | `deploy-cloudflare-workers` |
-| `CLOUDFLARE_API_TOKEN` | secret | `deploy-cloudflare-workers` |
-| `NEON_PROJECT_ID` / `NEON_API_KEY` | variable / secret | Neon preview branches |
-| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` / `VERCEL_TOKEN` | variables / secret | `deploy-vercel` |
-| `AUTOMATION_APP_ID` | variable (repository) | `auto-merge`, `run-task` pull requests |
+| `AWS_ROLE_ARN` | variable | every AWS deployment (OIDC role to assume) |
+| `AWS_REGION` | variable | AWS deployments (default `us-east-1`) |
+| `S3_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`, `SITE_URL` | variables | `aws-s3-site`, unless set as options or output by its stack (`BucketName`, `DistributionId`, `SiteUrl`) |
+| `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` | variable / secret | `cloudflare-workers` |
+| `NEON_PROJECT_ID` / `NEON_API_KEY` | variable / secret | `cloudflare-workers` with `neon-branch` |
+| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` / `VERCEL_TOKEN` | variables / secret | `vercel` |
+| `AUTOMATION_APP_ID` | variable (repository) | auto-merge, `run-task` pull requests |
 | `AUTOMATION_APP_PRIVATE_KEY` | secret (`automation` environment and Dependabot) | same |
 
 Every variable on an environment is also visible to the build and deploy steps as an
 environment variable, so app settings like `VITE_API_URL` go there too. Secrets are only
-exported when a workflow is told to (`secret-env`, `sync-env`, `sync-secrets`).
+exported when a deployment names them (`secret-env`, `sync-env`, `sync-secrets`).
 
 ## Repository plan
 
-| Repository | Template(s) | Notes |
+| Repository | `with:` | Notes |
 |---|---|---|
-| santaclaus.events | static-site-aws (+ preview) | `development` retired; preprod stack becomes the `preview` environment; Apps Script via `post-deploy` or `deploy-script`; CI with `e2e`, `e2e-browsers: all`, `lighthouse`, `link-check` |
-| chrispivonka.com | static-site-aws + aws-sam + scheduled-task | site + 3dprinting and kittycam subdomains; 3 SAM stacks; Notion blog publish via `repository_dispatch`; GitHub Pages mirror removed |
-| wedding-website | aws-sam + static-site-aws | Go functions; three sites |
-| aws-ses-contact-form-handler | aws-sam | matrix over forms; move to uv |
-| MyAwesome | deploy-script (SST, `aws: true`) + scheduled-task | |
-| pivonka.co | cloudflare-workers | `neon-branch: true`, `migrate-command` |
-| henneberry.co | cloudflare-workers | `d1-database` |
-| stephan-family-tree | cloudflare-workers | |
-| osrscomps.com | vercel | release components `www` and `db` (`component` + `path` on `release.yml`); Supabase migrations as a job |
-| pivonka.photography, internet-deal-finder | vercel | internet-deal-finder also attaches its release package (library template's `assets` job) |
-| chrispy.io | ci-only | until it has a site |
-| linux-auto-update-script | library | the script as a release asset |
-| resume | library | PDF as a release asset; no more commits to `main` |
-| dotfiles | github-pages | Jekyll: `build: ""`, `build-command: bundle exec jekyll build -d _site`, `output-dir: _site` |
-| maplestory-idle-build-helper | github-pages | `development` retired |
-| hoodwinkle, pingle | github-pages | `build: ""`, `output-dir: .` |
-| fantasy-football-draft-simulator | ci-only + scheduled-task | ADP refresh as a bot pull request |
-| game-servers | ci-only | `custom-checks` for the image smoke tests |
-| runescape-name-checker | ci-only + scheduled-task | |
-| fantasy-football, league-of-legends-ai-assistant, espn-fantasy-skill, home-assistant-config, chrispivonka, pivonka.cloud, pivonka.us, runescape-classic | ci-only | home-assistant-config: Home Assistant config check via `custom-checks` |
+| santaclaus.events | `deploy`: `aws-s3-site` with `preview: true`; `e2e: true`, `e2e-browsers: all`, `lighthouse: true`, `link-check: true` | `development` retired; the preprod stack becomes the `preview` environment; Apps Script as a `script` deployment or the site's `post-deploy` |
+| chrispivonka.com | `deploy`: three `aws-s3-site` (site, 3dprinting, kittycam) and three `aws-sam` | GitHub Pages mirror removed; Notion blog publish as a `task.yml` triggered by `repository_dispatch` |
+| wedding-website | `deploy`: `aws-sam` (Go functions) and three `aws-s3-site` | |
+| aws-ses-contact-form-handler | `deploy`: one `aws-sam` per form | move to uv |
+| MyAwesome | `deploy`: `script` (SST, `aws: true`) | plus a `task.yml` |
+| pivonka.co | `deploy`: `cloudflare-workers` with `neon-branch: true`, `migrate-command` | |
+| henneberry.co | `deploy`: `cloudflare-workers` with `d1-database` | |
+| stephan-family-tree | `deploy`: `cloudflare-workers` | |
+| osrscomps.com | `deploy`: `vercel` (www) and `script` (db: Supabase migrations); `release-components`: `www`, `db` | |
+| pivonka.photography | `deploy`: `vercel` | |
+| internet-deal-finder | `deploy`: `vercel`; `release-assets`, `release-files` (its release package) | |
+| linux-auto-update-script | `release-assets`, `release-files` (the script) | |
+| resume | `release-assets`, `release-files` (the PDF) | no more commits to `main` |
+| dotfiles | `deploy`: `github-pages` with `build-command: bundle exec jekyll build -d _site`, `output-dir: _site` | |
+| maplestory-idle-build-helper | `deploy`: `github-pages` | `development` retired |
+| hoodwinkle, pingle | `deploy`: `github-pages` with `build: ""`, `output-dir: .` | |
+| game-servers, home-assistant-config | `custom-checks` (image smoke tests; Home Assistant config check) | |
+| fantasy-football-draft-simulator, runescape-name-checker | none | plus a `task.yml` (ADP refresh, name checks) whose changes arrive as bot pull requests |
+| chrispy.io, fantasy-football, league-of-legends-ai-assistant, espn-fantasy-skill, chrispivonka, pivonka.cloud, pivonka.us, runescape-classic | none | chrispy.io gains a `deploy` when it has a site |
