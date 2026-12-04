@@ -1,0 +1,50 @@
+# Serverless application(s) on AWS SAM. Several stacks deploy in parallel through a matrix.
+name: Pipeline
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Release tag (or commit) to deploy to production
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: pipeline-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    if: github.event_name != 'workflow_dispatch'
+    uses: chrispivonka/github-actions/.github/workflows/ci.yml@v1
+    permissions:
+      contents: read
+
+  release:
+    needs: ci
+    if: github.event_name == 'push'
+    uses: chrispivonka/github-actions/.github/workflows/release.yml@v1
+    permissions:
+      contents: write
+
+  production:
+    needs: release
+    if: ${{ !cancelled() && !failure() && (needs.release.outputs.created == 'true' || github.event_name == 'workflow_dispatch') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [infra/api] # one entry per directory with a template.yaml
+    uses: chrispivonka/github-actions/.github/workflows/deploy-aws-sam.yml@v1
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: production
+      ref: ${{ inputs.ref || needs.release.outputs.sha }}
+      working-directory: ${{ matrix.stack }}
+    secrets: inherit # zizmor: ignore[secrets-inherit] environment secrets reach reusable workflows only this way

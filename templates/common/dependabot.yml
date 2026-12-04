@@ -1,0 +1,38 @@
+# Copy to .github/dependabot.yml and keep the ecosystems the repository uses
+# (npm also covers pnpm and bun lockfiles; uv, pip, gomod, docker, bundler...).
+#
+# Commit prefixes decide what ships: runtime dependency updates are `fix(deps)`, so merging
+# one releases and deploys a patch; dev-only and CI updates are `chore`/`ci`, so they don't.
+# Patch and minor updates merge themselves once green (merge-when-green.yml); majors wait.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      dependencies:
+        dependency-type: production
+        update-types: [minor, patch]
+      dev-dependencies:
+        dependency-type: development
+        update-types: [minor, patch]
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope

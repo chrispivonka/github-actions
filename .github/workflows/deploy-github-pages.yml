@@ -1,0 +1,110 @@
+# Deploy a site to GitHub Pages (the Actions-based Pages flow, not branch publishing).
+#
+# Builds with the project's build script (or any command, e.g. Jekyll via Bundler), uploads
+# the output as the Pages artifact, and deploys it. Repository settings → Pages → Source must
+# be "GitHub Actions". Repository variables are visible to the build.
+#
+# Caller: permissions contents: read, pages: write, id-token: write
+name: Deploy to GitHub Pages
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit, branch or tag to deploy. Defaults to the triggering commit.
+        type: string
+        default: ""
+      working-directory:
+        description: Project directory.
+        type: string
+        default: .
+      build:
+        description: package.json script that builds the site; empty for none.
+        type: string
+        default: build
+      build-command:
+        description: Shell command that builds the site instead of a package.json script (e.g. "bundle exec jekyll build").
+        type: string
+        default: ""
+      output-dir:
+        description: Directory to publish, relative to working-directory ("." for a site with no build).
+        type: string
+        default: dist
+    outputs:
+      url:
+        description: The Pages URL.
+        value: ${{ jobs.deploy.outputs.url }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOLKIT: ${{ github.workspace }}/.git/gha-toolkit
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.build != '' || inputs.build-command != ''
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+      - id: setup
+        if: inputs.build != '' || inputs.build-command != ''
+        uses: ./.git/gha-toolkit/actions/setup-project
+        with:
+          directory: ${{ inputs.working-directory }}
+      - name: Load repository variables
+        if: inputs.build != '' || inputs.build-command != ''
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: '"$TOOLKIT/scripts/export-env.sh"'
+      - name: Build
+        if: inputs.build != '' || inputs.build-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          RUN: ${{ steps.setup.outputs.run }}
+          SCRIPT: ${{ inputs.build }}
+          COMMAND: ${{ inputs.build-command }}
+        run: |
+          if [[ -n $COMMAND ]]; then bash -euo pipefail -c "$COMMAND"; else $RUN "$SCRIPT"; fi
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ inputs.working-directory }}/${{ inputs.output-dir }}
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: deploy-${{ github.repository }}-github-pages
+      cancel-in-progress: false
+    outputs:
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

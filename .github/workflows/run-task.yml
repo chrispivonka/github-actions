@@ -1,0 +1,225 @@
+# Run a scheduled or manual task: data refreshes, link checks, reports, sync jobs.
+#
+# The task runs with the project's toolchains, an optional GitHub Environment's variables and
+# chosen secrets, and optional AWS credentials. Then:
+#   - open-pr: true  — any files the task changed become a pull request from the automation
+#                      app (on an automation/* branch). The pipeline checks it like any PR and
+#                      auto-merge.yml merges it when green. Nothing is ever pushed to main.
+#   - artifact-path  — files to keep as a workflow artifact.
+#   - notify         — on scheduled runs, one issue tracks the task's health: opened on
+#                      failure, closed again when the task recovers.
+#
+# Environment `automation` (for open-pr): variable AUTOMATION_APP_ID, secret
+# AUTOMATION_APP_PRIVATE_KEY (bootstrap/bootstrap-repo.sh sets both).
+#
+# Caller: permissions contents: read, id-token: write, issues: write; secrets: inherit
+name: Run task
+
+on:
+  workflow_call:
+    inputs:
+      command:
+        description: Shell command to run from working-directory.
+        type: string
+        required: true
+      working-directory:
+        description: Project directory.
+        type: string
+        default: .
+      environment:
+        description: GitHub Environment whose variables and secrets the task uses; empty for none.
+        type: string
+        default: ""
+      secret-env:
+        description: Secret names exported to the command.
+        type: string
+        default: ""
+      aws:
+        description: Assume the environment's AWS_ROLE_ARN through OIDC first.
+        type: boolean
+        default: false
+      install:
+        description: Install the project's dependencies first.
+        type: boolean
+        default: true
+      open-pr:
+        description: Propose the task's file changes as a pull request.
+        type: boolean
+        default: false
+      pr-title:
+        description: Conventional Commit title for that pull request (decides whether merging it releases).
+        type: string
+        default: "chore: update generated files"
+      pr-branch:
+        description: Branch for the pull request; must start with automation/.
+        type: string
+        default: ""
+      pr-body:
+        description: Pull request description.
+        type: string
+        default: ""
+      artifact-path:
+        description: Files or directories (newline-separated) to upload as an artifact named after the workflow.
+        type: string
+        default: ""
+      notify:
+        description: Track failures of scheduled runs in an issue.
+        type: boolean
+        default: true
+      timeout-minutes:
+        description: Job timeout for the task.
+        type: number
+        default: 30
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOLKIT: ${{ github.workspace }}/.git/gha-toolkit
+
+jobs:
+  task:
+    name: Task
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      id-token: write
+    environment: ${{ inputs.environment }}
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+      - id: setup
+        uses: ./.git/gha-toolkit/actions/setup-project
+        with:
+          directory: ${{ inputs.working-directory }}
+          install: ${{ inputs.install }}
+      - name: Load environment configuration
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+          SECRETS_JSON: ${{ toJSON(secrets) }} # zizmor: ignore[overprovisioned-secrets] only the names in secret-env are exported
+          SECRET_NAMES: ${{ inputs.secret-env }}
+        run: '"$TOOLKIT/scripts/export-env.sh"'
+      - if: inputs.aws
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          role-session-name: gh-${{ github.run_id }}
+      - name: Run
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          COMMAND: ${{ inputs.command }}
+          RUN: ${{ steps.setup.outputs.run }}
+          EXEC: ${{ steps.setup.outputs.exec }}
+        run: bash -euo pipefail -c "$COMMAND"
+      - if: inputs.artifact-path != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.workflow }}
+          path: ${{ inputs.artifact-path }}
+          if-no-files-found: warn
+      - id: diff
+        if: inputs.open-pr
+        name: Collect changes
+        run: |
+          git add --all
+          git diff --cached --binary >"$RUNNER_TEMP/changes.patch"
+          if [[ -s $RUNNER_TEMP/changes.patch ]]; then
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+            git diff --cached --stat
+          else
+            echo "::notice::The task changed no files."
+          fi
+      - if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: task-changes
+          path: ${{ runner.temp }}/changes.patch
+          retention-days: 3
+
+  pull-request:
+    name: Propose changes
+    needs: task
+    if: needs.task.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    environment: automation
+    steps:
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.AUTOMATION_APP_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: task-changes
+          path: ${{ runner.temp }}
+      - env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+          BRANCH: ${{ inputs.pr-branch || format('automation/{0}', github.workflow) }}
+          TITLE: ${{ inputs.pr-title }}
+          BODY: ${{ inputs.pr-body || format('Changes from the scheduled **{0}** task ([run]({1}/{2}/actions/runs/{3})).', github.workflow, github.server_url, github.repository, github.run_id) }}
+          PATCH: ${{ runner.temp }}/changes.patch
+        run: |
+          BRANCH=$(tr -c 'A-Za-z0-9._/\n-' '-' <<<"${BRANCH,,}")
+          export BRANCH
+          "$TOOLKIT/scripts/open-pr.sh"
+
+  notify:
+    name: Track failures
+    needs: [task, pull-request]
+    if: always() && inputs.notify && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.workflow }}
+          RESULT: ${{ (needs.task.result == 'failure' || needs.pull-request.result == 'failure') && 'failure' || 'success' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: '"$TOOLKIT/scripts/task-issue.sh"'

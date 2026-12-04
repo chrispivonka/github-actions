@@ -1,0 +1,43 @@
+# Releases with downloadable files (packages, scripts, PDFs) and no deployment.
+# Every merged feat/fix/perf/refactor/revert becomes a release with the files attached.
+name: Pipeline
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: pipeline-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    uses: chrispivonka/github-actions/.github/workflows/ci.yml@v1
+    permissions:
+      contents: read
+
+  release:
+    needs: ci
+    if: github.event_name == 'push'
+    uses: chrispivonka/github-actions/.github/workflows/release.yml@v1
+    permissions:
+      contents: write
+    with:
+      draft: true # publish-release-assets attaches the files, then publishes
+
+  assets:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    uses: chrispivonka/github-actions/.github/workflows/publish-release-assets.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+      ref: ${{ needs.release.outputs.sha }}
+      command: npm run build:release # sees RELEASE_TAG and RELEASE_VERSION
+      files: release/*

@@ -1,0 +1,29 @@
+# A scheduled job. With open-pr, file changes come back as a pull request that merges
+# itself once the pipeline passes; failures of scheduled runs are tracked in one issue.
+name: Refresh data
+
+on:
+  schedule:
+    - cron: "17 6 * * *" # daily, 06:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+
+jobs:
+  task:
+    uses: chrispivonka/github-actions/.github/workflows/run-task.yml@v1
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    with:
+      command: npm run refresh
+      # environment: production     # to use that environment's variables and secrets
+      # secret-env: DATABASE_URL
+      open-pr: true
+      pr-title: "fix(data): refresh generated data" # fix → merging it releases and deploys
+    secrets: inherit # zizmor: ignore[secrets-inherit] environment secrets reach reusable workflows only this way

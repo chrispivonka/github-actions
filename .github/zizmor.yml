@@ -1,0 +1,14 @@
+# zizmor configuration for this repository (consumer repositories get scripts/zizmor.yml).
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "chrispivonka/github-actions/*": ref-pin
+        "*": hash-pin
+  self-repository:
+    # The reusable workflows load their composite action from a checkout of this repository
+    # made at exactly job.workflow_sha (.git/gha-toolkit), so `./.git/gha-toolkit/...` is
+    # pinned to the same commit as the calling workflow. The newer `$/...` syntax isn't used
+    # until its behaviour for cross-repository reusable workflows is verified (see
+    # docs/maintaining.md).
+    disable: true

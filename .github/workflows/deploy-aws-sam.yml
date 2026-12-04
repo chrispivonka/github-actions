@@ -1,0 +1,188 @@
+# Deploy an AWS SAM (or plain CloudFormation) application.
+#
+# Installs the language runtimes the template's functions use (Python, Node, Go), runs
+# `sam build`, and deploys with `sam deploy --resolve-s3` (SAM manages the artifact bucket,
+# so no bucket secret is needed). Stack outputs are returned as JSON for later jobs.
+#
+# Auth: GitHub OIDC to the IAM role in the environment variable AWS_ROLE_ARN.
+# Environment variables: AWS_ROLE_ARN (required), AWS_REGION (default us-east-1).
+# Several stacks in one repository: call this once per stack (a matrix works well).
+#
+# Caller: permissions contents: read, id-token: write; secrets: inherit
+name: Deploy AWS SAM application
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment to deploy to.
+        type: string
+        required: true
+      ref:
+        description: Commit, branch or tag to deploy. Defaults to the triggering commit.
+        type: string
+        default: ""
+      working-directory:
+        description: Directory holding the template (and samconfig.toml, if any).
+        type: string
+        default: .
+      template:
+        description: Template file, relative to working-directory.
+        type: string
+        default: template.yaml
+      stack-name:
+        description: Stack name. Defaults to samconfig.toml's, else <repository>-<environment>.
+        type: string
+        default: ""
+      config-env:
+        description: samconfig.toml environment section to use, if the project has one.
+        type: string
+        default: ""
+      parameter-overrides:
+        description: Newline-separated Key=Value overrides; ${VAR} expands from the environment's variables and secret-env.
+        type: string
+        default: ""
+      capabilities:
+        description: CloudFormation capabilities to grant.
+        type: string
+        default: CAPABILITY_IAM CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND
+      secret-env:
+        description: Secrets (names) exported for parameter overrides and post-deploy.
+        type: string
+        default: ""
+      url:
+        description: URL to show on the deployment (or the name of a stack output that holds it).
+        type: string
+        default: ""
+      post-deploy:
+        description: Shell commands run after the deploy. STACK_OUTPUTS holds the outputs as JSON.
+        type: string
+        default: ""
+    outputs:
+      stack-outputs:
+        description: Stack outputs as a JSON object.
+        value: ${{ jobs.deploy.outputs.stack-outputs }}
+      url:
+        description: The deployment URL, if known.
+        value: ${{ jobs.deploy.outputs.url }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOLKIT: ${{ github.workspace }}/.git/gha-toolkit
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.working-directory != '.' && inputs.working-directory || 'stack' }} (${{ inputs.environment }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.deploy.outputs.url }}
+    concurrency:
+      group: deploy-${{ github.repository }}-${{ inputs.environment }}-${{ inputs.working-directory }}-${{ inputs.template }}
+      cancel-in-progress: false
+    outputs:
+      stack-outputs: ${{ steps.deploy.outputs.outputs }}
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Load environment configuration
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+          SECRETS_JSON: ${{ toJSON(secrets) }} # zizmor: ignore[overprovisioned-secrets] only the names in secret-env are exported
+          SECRET_NAMES: ${{ inputs.secret-env }}
+        run: '"$TOOLKIT/scripts/export-env.sh"'
+      - id: runtimes
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TEMPLATE: ${{ inputs.template }}
+          DIR: ${{ inputs.working-directory }}
+        run: |
+          "$TOOLKIT/scripts/sam-runtimes.sh"
+          gomod=$(find . -name go.mod -not -path '*/.aws-sam/*' | head -n1)
+          echo "go-mod=${gomod:+$DIR/${gomod#./}}" >>"$GITHUB_OUTPUT"
+      - if: steps.runtimes.outputs.python != ''
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.runtimes.outputs.python }}
+      - if: steps.runtimes.outputs.node != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.runtimes.outputs.node }}
+          package-manager-cache: false
+      - if: steps.runtimes.outputs.go == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ steps.runtimes.outputs.go-mod }}
+          go-version: ${{ steps.runtimes.outputs.go-mod == '' && 'stable' || '' }}
+          cache: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          role-session-name: gh-${{ github.run_id }}
+      - id: deploy
+        name: sam build && sam deploy
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TEMPLATE: ${{ inputs.template }}
+          STACK_NAME: ${{ inputs.stack-name }}
+          CONFIG_ENV: ${{ inputs.config-env }}
+          OVERRIDES: ${{ inputs.parameter-overrides }}
+          CAPABILITIES: ${{ inputs.capabilities }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          URL: ${{ inputs.url }}
+        run: |
+          sam --version
+          config=()
+          if [[ -n $CONFIG_ENV ]]; then config=(--config-env "$CONFIG_ENV"); fi
+          sam build --template-file "$TEMPLATE" --cached --parallel "${config[@]}"
+
+          if [[ -z $STACK_NAME ]] && ! grep -qs 'stack_name' samconfig.toml; then
+            STACK_NAME=$(tr -c 'A-Za-z0-9-\n' '-' <<<"${GITHUB_REPOSITORY#*/}-$ENVIRONMENT")
+          fi
+          read -ra caps <<<"$CAPABILITIES"
+          args=(--no-confirm-changeset --no-fail-on-empty-changeset --resolve-s3 --capabilities "${caps[@]}"
+            --tags "github-repository=$GITHUB_REPOSITORY" "environment=$ENVIRONMENT")
+          if [[ -n $STACK_NAME ]]; then args+=(--stack-name "$STACK_NAME"); fi
+          overrides=()
+          while IFS= read -r line; do
+            if [[ -n ${line// /} ]]; then overrides+=("$(envsubst <<<"$line")"); fi
+          done <<<"$OVERRIDES"
+          if ((${#overrides[@]})); then args+=(--parameter-overrides "${overrides[@]}"); fi
+          sam deploy "${args[@]}" "${config[@]}"
+
+          stack=${STACK_NAME:-$(sed -nE 's/^[[:space:]]*stack_name[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' samconfig.toml | head -n1)}
+          outputs=$(aws cloudformation describe-stacks --stack-name "$stack" \
+            --query 'Stacks[0].Outputs' --output json | jq -c 'map({(.OutputKey): .OutputValue}) | add // {}')
+          echo "outputs=$outputs" >>"$GITHUB_OUTPUT"
+          # URL is either literal or the name of a stack output.
+          url=$URL
+          if [[ -n $url && $url != http* ]]; then url=$(jq -r --arg k "$url" '.[$k] // empty' <<<"$outputs"); fi
+          echo "url=$url" >>"$GITHUB_OUTPUT"
+      - name: Post-deploy
+        if: inputs.post-deploy != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          COMMANDS: ${{ inputs.post-deploy }}
+          STACK_OUTPUTS: ${{ steps.deploy.outputs.outputs }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+        run: bash -euo pipefail -c "$COMMANDS"

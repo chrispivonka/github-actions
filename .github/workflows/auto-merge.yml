@@ -1,0 +1,103 @@
+# Auto-merge: squash-merges a pull request as soon as its pipeline is green, when it is
+#   - the repository owner's own (every commit by the owner, runs started only by the owner),
+#   - a Dependabot patch or minor update, or
+#   - opened by the automation app from an automation/* branch (run-task.yml).
+# Every other pull request waits for the owner's approval, which the branch rules require.
+#
+# Call it from a workflow triggered by `workflow_run` on the repository's pipeline. That
+# trigger always runs the default branch's copy of the workflow, so a pull request can't
+# change what decides whether it gets merged, and the app key lives in the `automation`
+# environment, which only the default branch may use. Pull request code is never checked
+# out. The merge is made with the automation app, which the review rule lets through (the
+# CI rule still applies), and because it isn't the default workflow token, the resulting
+# push to main triggers the release and deploy.
+#
+# Environment `automation`: variable AUTOMATION_APP_ID, secret AUTOMATION_APP_PRIVATE_KEY.
+# Label a pull request `no-auto-merge` to keep it open.
+#
+# Caller: permissions contents: read, pull-requests: read; secrets: inherit
+name: Auto-merge
+
+on:
+  workflow_call:
+    inputs:
+      dependabot:
+        description: Merge Dependabot patch and minor updates without review.
+        type: boolean
+        default: true
+      skip-label:
+        description: Label that keeps a pull request from being merged automatically.
+        type: string
+        default: no-auto-merge
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOLKIT: ${{ github.workspace }}/.git/gha-toolkit
+
+jobs:
+  check:
+    name: Check eligibility
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.check.outputs.eligible }}
+      pr: ${{ steps.check.outputs.pr }}
+      sha: ${{ steps.check.outputs.sha }}
+      title: ${{ steps.check.outputs.title }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ALLOW_DEPENDABOT: ${{ inputs.dependabot }}
+          SKIP_LABEL: ${{ inputs.skip-label }}
+        run: '"$TOOLKIT/scripts/auto-merge.sh"'
+
+  merge:
+    name: Merge
+    needs: check
+    if: needs.check.outputs.eligible == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    environment: automation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.AUTOMATION_APP_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - env:
+          MODE: merge
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.check.outputs.pr }}
+          SHA: ${{ needs.check.outputs.sha }}
+          TITLE: ${{ needs.check.outputs.title }}
+        run: '"$TOOLKIT/scripts/auto-merge.sh"'

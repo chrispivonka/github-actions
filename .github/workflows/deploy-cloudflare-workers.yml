@@ -1,0 +1,225 @@
+# Deploy to Cloudflare Workers with the project's own wrangler.
+#
+# preview: false  — syncs secrets, applies D1 migrations, runs migrate-command, then
+#                   `wrangler deploy`.
+# preview: true   — `wrangler versions upload --preview-alias pr-<number>`: a separate URL per
+#                   pull request that never touches production traffic, posted as a PR comment.
+#                   With neon-branch, each PR also gets its own Neon database branch (created on
+#                   first push, migrated, deleted when the PR closes).
+#
+# Environment variables: CLOUDFLARE_ACCOUNT_ID (required); NEON_PROJECT_ID (with neon-branch).
+# Secrets: CLOUDFLARE_API_TOKEN (required); NEON_API_KEY (with neon-branch); any names listed
+# in sync-secrets, which are copied into the Worker so GitHub stays the source of truth.
+#
+# Caller: permissions contents: read, pull-requests: write; secrets: inherit. For previews,
+# trigger on pull_request types [opened, synchronize, reopened, closed] so closing cleans up.
+name: Deploy to Cloudflare Workers
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment to deploy to.
+        type: string
+        required: true
+      preview:
+        description: Upload a preview version for the current pull request instead of deploying.
+        type: boolean
+        default: false
+      ref:
+        description: Commit, branch or tag to deploy. Defaults to the triggering commit.
+        type: string
+        default: ""
+      working-directory:
+        description: Project directory (where wrangler's config lives).
+        type: string
+        default: .
+      build:
+        description: package.json script to run before wrangler (skipped if the project doesn't define it).
+        type: string
+        default: build
+      wrangler-config:
+        description: Path to the wrangler config, if not the default.
+        type: string
+        default: ""
+      wrangler-env:
+        description: Wrangler environment (--env), if the config defines several.
+        type: string
+        default: ""
+      d1-database:
+        description: D1 database binding or name whose migrations are applied before a production deploy.
+        type: string
+        default: ""
+      migrate-command:
+        description: Shell command that migrates the database (runs before deploying; on previews with neon-branch, against the PR's branch).
+        type: string
+        default: ""
+      sync-secrets:
+        description: Secret names to copy into the Worker before a production deploy (wrangler secret bulk).
+        type: string
+        default: ""
+      secret-env:
+        description: Secret names exported to the build and migrate-command.
+        type: string
+        default: ""
+      neon-branch:
+        description: On previews, create a Neon branch per pull request and expose its URL as neon-database-var.
+        type: boolean
+        default: false
+      neon-database-var:
+        description: Variable name the preview's Neon connection string is exposed as (to migrations and, as a Worker var, to the preview).
+        type: string
+        default: DATABASE_URL
+      url:
+        description: Production URL to show on the deployment (defaults to the first route wrangler reports).
+        type: string
+        default: ""
+    outputs:
+      url:
+        description: The deployed or preview URL.
+        value: ${{ jobs.deploy.outputs.url }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOLKIT: ${{ github.workspace }}/.git/gha-toolkit
+
+jobs:
+  deploy:
+    name: ${{ inputs.preview && 'Preview' || 'Deploy' }} (${{ inputs.environment }})
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.wrangler.outputs.url }}
+    concurrency:
+      group: deploy-${{ github.repository }}-${{ inputs.environment }}-${{ inputs.preview && github.event.pull_request.number || 'main' }}
+      cancel-in-progress: ${{ inputs.preview }}
+    outputs:
+      url: ${{ steps.wrangler.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+      - id: setup
+        uses: ./.git/gha-toolkit/actions/setup-project
+        with:
+          directory: ${{ inputs.working-directory }}
+      - name: Load environment configuration
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+          SECRETS_JSON: ${{ toJSON(secrets) }} # zizmor: ignore[overprovisioned-secrets] only the names in secret-env and sync-secrets are exported
+          SECRET_NAMES: ${{ inputs.secret-env }} ${{ inputs.sync-secrets }} CLOUDFLARE_API_TOKEN
+        run: '"$TOOLKIT/scripts/export-env.sh"'
+      - id: neon
+        if: inputs.preview && inputs.neon-branch
+        uses: neondatabase/create-branch-action@fb620d43d4c565abaf088b848a4e28e5c4ea4d9c # 6.3.1
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          branch_name: preview/pr-${{ github.event.pull_request.number }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+      - name: Migrate
+        if: inputs.migrate-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          COMMANDS: ${{ inputs.migrate-command }}
+          NEON_URL: ${{ steps.neon.outputs.db_url }}
+          NEON_VAR: ${{ inputs.neon-database-var }}
+        run: |
+          if [[ -n $NEON_URL ]]; then export "$NEON_VAR=$NEON_URL"; fi
+          bash -euo pipefail -c "$COMMANDS"
+      - name: Build
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          RUN: ${{ steps.setup.outputs.run }}
+          SCRIPT: ${{ inputs.build }}
+        run: |
+          if [[ -n $SCRIPT ]] && jq -e --arg s "$SCRIPT" '.scripts[$s]' package.json >/dev/null; then
+            $RUN "$SCRIPT"
+          else
+            echo "No \"$SCRIPT\" script; wrangler builds the Worker itself."
+          fi
+      - id: wrangler
+        name: wrangler
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          EXEC: ${{ steps.setup.outputs.exec }}
+          PREVIEW: ${{ inputs.preview }}
+          PR: ${{ github.event.pull_request.number }}
+          CONFIG: ${{ inputs.wrangler-config }}
+          WRANGLER_ENV: ${{ inputs.wrangler-env }}
+          D1: ${{ inputs.d1-database }}
+          SYNC: ${{ inputs.sync-secrets }}
+          NEON_URL: ${{ steps.neon.outputs.db_url }}
+          NEON_VAR: ${{ inputs.neon-database-var }}
+          URL: ${{ inputs.url }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          read -ra wrangler <<<"$EXEC wrangler"
+          common=()
+          if [[ -n $CONFIG ]]; then common+=(--config "$CONFIG"); fi
+          if [[ -n $WRANGLER_ENV ]]; then common+=(--env "$WRANGLER_ENV"); fi
+          "${wrangler[@]}" --version
+          message="${GITHUB_REPOSITORY} ${GITHUB_SHA::7} (run ${GITHUB_RUN_ID})"
+
+          if [[ $PREVIEW == true ]]; then
+            [[ -n $PR ]] || { echo "::error::preview: true only works on pull_request events."; exit 1; }
+            args=(versions upload --preview-alias "pr-$PR" --message "$message")
+            if [[ -n $NEON_URL ]]; then args+=(--var "$NEON_VAR:$NEON_URL"); fi
+            "${wrangler[@]}" "${args[@]}" "${common[@]}"
+            url=$(jq -rs '[.[] | select(.type == "version-upload")] | last | .preview_alias_url // .preview_url // empty' "$WRANGLER_OUTPUT_FILE_PATH")
+          else
+            if [[ -n ${SYNC// /} ]]; then
+              jq -n '$ENV' | jq --arg names "$SYNC" '($names | split(" ") | map(select(length > 0))) as $n | with_entries(select(.key as $k | $n | index($k)))' >"$RUNNER_TEMP/secrets.json"
+              "${wrangler[@]}" secret bulk "$RUNNER_TEMP/secrets.json" "${common[@]}"
+              rm -f "$RUNNER_TEMP/secrets.json"
+            fi
+            if [[ -n $D1 ]]; then "${wrangler[@]}" d1 migrations apply "$D1" --remote "${common[@]}"; fi
+            "${wrangler[@]}" deploy --message "$message" "${common[@]}"
+            url=${URL:-$(jq -rs '[.[] | select(.type == "deploy")] | last | .targets[0] // empty' "$WRANGLER_OUTPUT_FILE_PATH")}
+            if [[ -n $url && $url != http* ]]; then url="https://${url%/\*}"; fi
+          fi
+          echo "url=$url" >>"$GITHUB_OUTPUT"
+          echo "::notice::${url:-Deployed (wrangler reported no URL)}"
+      - name: Comment the preview URL
+        if: inputs.preview && steps.wrangler.outputs.url != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          MARKER: preview-cloudflare
+          BODY: "**Preview:** ${{ steps.wrangler.outputs.url }} (commit ${{ github.event.pull_request.head.sha }}${{ inputs.neon-branch && ', with its own Neon database branch' || '' }})"
+        run: '"$TOOLKIT/scripts/pr-comment.sh"'
+
+  cleanup:
+    name: Clean up preview
+    if: github.event.action == 'closed' && inputs.preview && inputs.neon-branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: neondatabase/delete-branch-action@4468d825d5a88ef4012f1705a82f02ec3072f776 # v3.2.1
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          branch: preview/pr-${{ github.event.pull_request.number }}
+          api_key: ${{ secrets.NEON_API_KEY }}

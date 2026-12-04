@@ -1,0 +1,137 @@
+# Deploy to Vercel from GitHub Actions (instead of Vercel's own Git integration), so the
+# pipeline's checks gate production and GitHub Environments hold the configuration.
+#
+# Before each deploy, the variables listed in sync-env are copied from the GitHub
+# Environment into the Vercel project (secrets as "sensitive" values), then the usual
+# `vercel pull` → `vercel build` → `vercel deploy --prebuilt` runs.
+#
+# preview: true gives each pull request its own deployment URL, posted as a PR comment.
+#
+# Environment variables: VERCEL_ORG_ID, VERCEL_PROJECT_ID. Secret: VERCEL_TOKEN.
+# In the Vercel project, turn off automatic Git deployments ("git": {"deploymentEnabled": false}
+# in vercel.json) so only this workflow deploys.
+#
+# Caller: permissions contents: read, pull-requests: write; secrets: inherit
+name: Deploy to Vercel
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment to deploy to.
+        type: string
+        required: true
+      preview:
+        description: Create a preview deployment for the current pull request instead of production.
+        type: boolean
+        default: false
+      ref:
+        description: Commit, branch or tag to deploy. Defaults to the triggering commit.
+        type: string
+        default: ""
+      working-directory:
+        description: Project directory (Vercel's root directory).
+        type: string
+        default: .
+      sync-env:
+        description: Variable and secret names to copy into the Vercel project before deploying (secrets become Vercel "sensitive" values).
+        type: string
+        default: ""
+      secret-env:
+        description: Extra secret names exported to the build that aren't synced to Vercel.
+        type: string
+        default: ""
+      url:
+        description: Production URL to show on the deployment (defaults to the deployment URL Vercel returns).
+        type: string
+        default: ""
+    outputs:
+      url:
+        description: The deployment URL.
+        value: ${{ jobs.deploy.outputs.url }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOLKIT: ${{ github.workspace }}/.git/gha-toolkit
+
+jobs:
+  deploy:
+    name: ${{ inputs.preview && 'Preview' || 'Deploy' }} (${{ inputs.environment }})
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ steps.deploy.outputs.url }}
+    concurrency:
+      group: deploy-${{ github.repository }}-${{ inputs.environment }}-${{ inputs.preview && github.event.pull_request.number || 'main' }}
+      cancel-in-progress: ${{ inputs.preview }}
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+      # Toolchains only: `vercel build` runs the project's install command itself.
+      - uses: ./.git/gha-toolkit/actions/setup-project
+        with:
+          directory: ${{ inputs.working-directory }}
+          install: "false"
+      - name: Load environment configuration
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+          SECRETS_JSON: ${{ toJSON(secrets) }} # zizmor: ignore[overprovisioned-secrets] only the names in secret-env are exported
+          SECRET_NAMES: ${{ inputs.secret-env }} VERCEL_TOKEN
+          OPTIONAL_SECRET_NAMES: ${{ inputs.sync-env }}
+        run: '"$TOOLKIT/scripts/export-env.sh"'
+      - name: Sync environment to Vercel
+        if: inputs.sync-env != ''
+        env:
+          NAMES: ${{ inputs.sync-env }}
+          VARS_JSON: ${{ toJSON(vars) }}
+          TARGET: ${{ inputs.preview && 'preview' || 'production' }}
+        run: '"$TOOLKIT/scripts/sync-vercel-env.sh"'
+      - id: deploy
+        name: vercel pull, build, deploy
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          PREVIEW: ${{ inputs.preview }}
+          URL: ${{ inputs.url }}
+        run: |
+          source "$TOOLKIT/scripts/tool-versions.env"
+          vercel() { npx --yes "vercel@$VERCEL_VERSION" "$@" --token "$VERCEL_TOKEN"; }
+          if [[ $PREVIEW == true ]]; then target=preview prod=(); else target=production prod=(--prod); fi
+          vercel pull --yes --environment="$target"
+          vercel build "${prod[@]}"
+          deployment=$(vercel deploy --prebuilt "${prod[@]}" | tail -n1)
+          url=$deployment
+          if [[ $PREVIEW != true && -n $URL ]]; then url=$URL; fi
+          echo "url=$url" >>"$GITHUB_OUTPUT"
+          echo "::notice::Deployed $deployment"
+      - name: Comment the preview URL
+        if: inputs.preview && steps.deploy.outputs.url != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          MARKER: preview-vercel
+          BODY: "**Preview:** ${{ steps.deploy.outputs.url }} (commit ${{ github.event.pull_request.head.sha }})"
+        run: '"$TOOLKIT/scripts/pr-comment.sh"'

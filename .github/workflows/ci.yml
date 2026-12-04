@@ -1,0 +1,624 @@
+# CI for any repository.
+#
+# Detects what the repository contains and runs only the checks that apply. The last job,
+# "CI passed", is the single required status check (the caller's job id `ci` makes its
+# full name "ci / CI passed"). On pull requests, Node/Python/Go/Docker projects the PR
+# doesn't touch are skipped; the gate treats skipped jobs as fine.
+#
+# Always:      PR title (Conventional Commits), secret scan (gitleaks), new dependency
+#              vulnerabilities (OSV-Scanner), workflow lint (actionlint + zizmor)
+# Detected:    Node (package.json + lockfile), Python (pyproject.toml), Go (go.mod),
+#              shell scripts, Dockerfiles, Compose files, CloudFormation/SAM templates
+# Opt-in:      Playwright end-to-end tests, Lighthouse, link check, custom commands
+#
+# Caller permissions: contents: read
+name: CI
+
+on:
+  workflow_call:
+    inputs:
+      exclude:
+        description: Newline- or space-separated globs of paths that detection should ignore (e.g. "examples/* legacy/*").
+        type: string
+        default: ""
+      node-checks:
+        description: package.json scripts to run, in order, when a project defines them.
+        type: string
+        default: format:check lint typecheck check test build
+      e2e:
+        description: Run the `test:e2e` script (Playwright) after the build, with browsers installed.
+        type: boolean
+        default: false
+      e2e-browsers:
+        description: Playwright browsers to install, or "all" for chromium, firefox and webkit.
+        type: string
+        default: chromium
+      site-project:
+        description: Node project directory whose build output Lighthouse and the link check use.
+        type: string
+        default: .
+      site-dir:
+        description: Build output directory inside site-project.
+        type: string
+        default: dist
+      lighthouse:
+        description: Run Lighthouse CI on the built site, using the repo's lighthouserc file for budgets.
+        type: boolean
+        default: false
+      link-check:
+        description: Check that every internal link in the built site resolves (lychee, offline).
+        type: boolean
+        default: false
+      docker-build:
+        description: Build each detected Dockerfile (after linting it). Images are never pushed.
+        type: boolean
+        default: true
+      custom-checks:
+        description: Extra shell commands run from the repo root after the toolchains are set up and dependencies installed.
+        type: string
+        default: ""
+      vulnerability-threshold:
+        description: CVSS score at or above which a newly introduced dependency vulnerability fails a PR.
+        type: string
+        default: "7.0"
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOLKIT: ${{ github.workspace }}/.git/gha-toolkit
+
+jobs:
+  detect:
+    name: Detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      node: ${{ steps.detect.outputs.node }}
+      python: ${{ steps.detect.outputs.python }}
+      go: ${{ steps.detect.outputs.go }}
+      docker: ${{ steps.detect.outputs.docker }}
+      compose: ${{ steps.detect.outputs.compose }}
+      shell: ${{ steps.detect.outputs.shell }}
+      cloudformation: ${{ steps.detect.outputs.cloudformation }}
+      workflows: ${{ steps.detect.outputs.workflows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: detect
+        env:
+          EXCLUDE: ${{ inputs.exclude }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: '"$TOOLKIT/scripts/detect.sh"'
+      - env:
+          SUMMARY: ${{ steps.detect.outputs.summary }}
+        run: echo "Detected — $SUMMARY" >>"$GITHUB_STEP_SUMMARY"
+
+  pr-title:
+    name: PR title
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: '"$TOOLKIT/scripts/pr-title.sh"'
+
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: '"$TOOLKIT/scripts/install-tool.sh" gitleaks'
+      - name: Scan new commits with gitleaks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          if [[ -n $BASE_SHA ]]; then range="$BASE_SHA..$HEAD_SHA"
+          elif [[ -n $BEFORE && ! $BEFORE =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then range="$BEFORE..$AFTER"
+          else range="-1 $AFTER"; fi
+          echo "Scanning $range"
+          gitleaks git --redact --no-banner --exit-code 1 --log-opts="$range" .
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: '"$TOOLKIT/scripts/install-tool.sh" osv-scanner'
+      - env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          THRESHOLD: ${{ inputs.vulnerability-threshold }}
+        run: '"$TOOLKIT/scripts/osv-diff.sh"'
+
+  workflows:
+    name: Workflows
+    needs: detect
+    if: needs.detect.outputs.workflows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: '"$TOOLKIT/scripts/install-tool.sh" actionlint'
+      - name: actionlint
+        run: actionlint -color
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source "$TOOLKIT/scripts/tool-versions.env"
+          config="$TOOLKIT/scripts/zizmor.yml"
+          for candidate in .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml; do
+            if [[ -f $candidate ]]; then config=$candidate; break; fi
+          done
+          echo "Using $config"
+          targets=(.github)
+          if [[ -d actions ]]; then targets+=(actions); fi
+          uvx "zizmor@$ZIZMOR_VERSION" --format=github --config "$config" "${targets[@]}"
+
+  node:
+    name: Node (${{ matrix.dir }})
+    needs: detect
+    if: needs.detect.outputs.node != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.node) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+      - id: setup
+        uses: ./.git/gha-toolkit/actions/setup-project
+        with:
+          directory: ${{ matrix.dir }}
+          python: "false"
+          go: "false"
+          ruby: "false"
+      - name: Checks
+        working-directory: ${{ matrix.dir }}
+        env:
+          CHECKS: ${{ inputs.node-checks }}
+          RUN: ${{ steps.setup.outputs.run }}
+        run: '"$TOOLKIT/scripts/node-checks.sh"'
+      - id: e2e
+        if: inputs.e2e
+        working-directory: ${{ matrix.dir }}
+        env:
+          EXEC: ${{ steps.setup.outputs.exec }}
+          BROWSERS: ${{ inputs.e2e-browsers }}
+        run: |
+          if ! jq -e '.scripts["test:e2e"]' package.json >/dev/null; then
+            echo "::notice::e2e is on but this project has no test:e2e script."
+            exit 0
+          fi
+          [[ $BROWSERS == all ]] && BROWSERS="chromium firefox webkit"
+          version=$($EXEC playwright --version | awk '{print $NF}')
+          { echo "run=true"; echo "version=$version"; echo "browsers=$BROWSERS"; } >>"$GITHUB_OUTPUT"
+      - if: steps.e2e.outputs.run == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.e2e.outputs.version }}-${{ steps.e2e.outputs.browsers }}
+      - name: End-to-end tests
+        if: steps.e2e.outputs.run == 'true'
+        working-directory: ${{ matrix.dir }}
+        env:
+          EXEC: ${{ steps.setup.outputs.exec }}
+          RUN: ${{ steps.setup.outputs.run }}
+          BROWSERS: ${{ steps.e2e.outputs.browsers }}
+        run: |
+          # shellcheck disable=SC2086  # word splitting is intended
+          $EXEC playwright install --with-deps $BROWSERS
+          $RUN test:e2e
+      - if: (inputs.lighthouse || inputs.link-check) && matrix.dir == inputs.site-project
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: ${{ matrix.dir }}/${{ inputs.site-dir }}
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+  python:
+    name: Python (${{ matrix.dir }})
+    needs: detect
+    if: needs.detect.outputs.python != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.python) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+      - uses: ./.git/gha-toolkit/actions/setup-project
+        with:
+          directory: ${{ matrix.dir }}
+          node: "false"
+          python: "true"
+          go: "false"
+          ruby: "false"
+      - name: Checks
+        working-directory: ${{ matrix.dir }}
+        run: |
+          source "$TOOLKIT/scripts/tool-versions.env"
+          export RUFF_VERSION
+          "$TOOLKIT/scripts/python-checks.sh"
+
+  go:
+    name: Go (${{ matrix.dir }})
+    needs: detect
+    if: needs.detect.outputs.go != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.go) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+      - uses: ./.git/gha-toolkit/actions/setup-project
+        with:
+          directory: ${{ matrix.dir }}
+          node: "false"
+          python: "false"
+          go: "true"
+          ruby: "false"
+      - name: Checks
+        working-directory: ${{ matrix.dir }}
+        run: '"$TOOLKIT/scripts/go-checks.sh"'
+      - id: lint-config
+        working-directory: ${{ matrix.dir }}
+        env:
+          DIR: ${{ matrix.dir }}
+        run: |
+          for f in .golangci.yml .golangci.yaml .golangci.toml .golangci.json; do
+            if [[ -f $f ]]; then echo "found=true" >>"$GITHUB_OUTPUT"; exit 0; fi
+          done
+          echo "::notice::No .golangci config in $DIR; skipping golangci-lint."
+      - if: steps.lint-config.outputs.found == 'true'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: ${{ matrix.dir }}
+
+  shell:
+    name: Shell
+    needs: detect
+    if: needs.detect.outputs.shell != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        env:
+          FILES: ${{ needs.detect.outputs.shell }}
+        run: |
+          shellcheck --version | head -2
+          mapfile -t files < <(jq -r '.[]' <<<"$FILES")
+          set +e
+          shellcheck --severity=warning --external-sources --format=json1 "${files[@]}" >/tmp/shellcheck.json
+          code=$?
+          set -e
+          jq -r '.comments[] | "::\(if .level == "error" then "error" else "warning" end) file=\(.file),line=\(.line),col=\(.column),title=SC\(.code)::\(.message)"' /tmp/shellcheck.json
+          exit "$code"
+
+  docker:
+    name: Docker (${{ matrix.file }})
+    needs: detect
+    if: needs.detect.outputs.docker != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.docker) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: '"$TOOLKIT/scripts/install-tool.sh" hadolint'
+      - name: hadolint
+        env:
+          FILE: ${{ matrix.file }}
+        run: hadolint --failure-threshold warning --format tty "$FILE"
+      - if: inputs.docker-build
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: inputs.docker-build
+        name: Build (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.file }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.file }}
+
+  compose:
+    name: Compose
+    needs: detect
+    if: needs.detect.outputs.compose != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: docker compose config
+        env:
+          FILES: ${{ needs.detect.outputs.compose }}
+        run: |
+          status=0
+          while IFS= read -r f; do
+            echo "::group::$f"
+            docker compose -f "$f" config --quiet --no-interpolate || { echo "::error file=$f::invalid Compose file"; status=1; }
+            echo "::endgroup::"
+          done < <(jq -r '.[]' <<<"$FILES")
+          exit "$status"
+
+  cloudformation:
+    name: CloudFormation
+    needs: detect
+    if: needs.detect.outputs.cloudformation != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: cfn-lint
+        env:
+          FILES: ${{ needs.detect.outputs.cloudformation }}
+          AWS_DEFAULT_REGION: us-east-1
+        run: |
+          source "$TOOLKIT/scripts/tool-versions.env"
+          mapfile -t files < <(jq -r '.[]' <<<"$FILES")
+          uvx "cfn-lint@$CFN_LINT_VERSION" -- "${files[@]}"
+
+  custom:
+    name: Custom checks
+    if: inputs.custom-checks != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+      - id: setup
+        uses: ./.git/gha-toolkit/actions/setup-project
+      - env:
+          COMMANDS: ${{ inputs.custom-checks }}
+          RUN: ${{ steps.setup.outputs.run }}
+          EXEC: ${{ steps.setup.outputs.exec }}
+        run: bash -euo pipefail -c "$COMMANDS"
+
+  lighthouse:
+    name: Lighthouse
+    needs: node
+    if: inputs.lighthouse && needs.node.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          package-manager-cache: false
+      - name: Lighthouse CI
+        working-directory: ${{ inputs.site-project }}
+        env:
+          SITE: ${{ runner.temp }}/site
+          REPORTS: ${{ runner.temp }}/lighthouse
+        run: |
+          source "$TOOLKIT/scripts/tool-versions.env"
+          # Reports stay on the runner (never the public temporary storage lhci defaults to).
+          npx --yes "@lhci/cli@$LHCI_VERSION" autorun --collect.staticDistDir="$SITE" \
+            --upload.target=filesystem --upload.outputDir="$REPORTS"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lighthouse
+          path: ${{ runner.temp }}/lighthouse
+          retention-days: 14
+          if-no-files-found: ignore
+
+  links:
+    name: Links
+    needs: node
+    if: inputs.link-check && needs.node.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
+      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --offline --no-progress --include-fragments --root-dir ${{ runner.temp }}/site ${{ runner.temp }}/site
+          fail: true
+          jobSummary: true
+
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [detect, pr-title, secrets, dependencies, workflows, node, python, go, shell, docker, compose, cloudformation, custom, lighthouse, links]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo "| Check | Result |"
+            echo "|---|---|"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<<"$NEEDS"
+          } >>"$GITHUB_STEP_SUMMARY"
+          failed=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<<"$NEEDS")
+          if [[ -n $failed ]]; then
+            while IFS= read -r job; do echo "::error::$job did not pass"; done <<<"$failed"
+            exit 1
+          fi
+          echo "::notice::Every check passed or wasn't needed."
