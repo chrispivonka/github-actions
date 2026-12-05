@@ -24,7 +24,13 @@ step "ruff check" "${ruff[@]}" check --output-format=github .
 # yet (only tooling config) skips it.
 has_py=$(git ls-files -- '*.py' '*.pyi' 2>/dev/null | head -n1)
 if [[ -n $has_py ]] && { [[ -f mypy.ini || -f .mypy.ini ]] || grep -qs '^\[tool\.mypy\]' pyproject.toml || grep -qs '^\[mypy' setup.cfg; }; then
-  if in_env mypy; then step "mypy" uv run --no-sync mypy .; else warn "mypy is configured but not installed; add it to the dev dependencies"; fi
+  # The project's own `files` setting decides what mypy checks; otherwise everything.
+  targets=(.)
+  if grep -qsE '^[[:space:]]*files[[:space:]]*=' mypy.ini .mypy.ini setup.cfg ||
+    awk '/^\[tool\.mypy\]/ { on = 1; next } /^\[/ { on = 0 } on && /^[[:space:]]*files[[:space:]]*=/ { found = 1 } END { exit !found }' pyproject.toml 2>/dev/null; then
+    targets=()
+  fi
+  if in_env mypy; then step "mypy" uv run --no-sync mypy "${targets[@]}"; else warn "mypy is configured but not installed; add it to the dev dependencies"; fi
 fi
 
 if [[ -d tests || -d test ]] || grep -qs '^\[tool\.pytest' pyproject.toml || [[ -f pytest.ini ]]; then
