@@ -129,7 +129,7 @@ fi
 cat <<EOF
 
 Next steps for $repo:
-  1. Copy templates/pipeline.yml to .github/workflows/pipeline.yml (set its `with:`), plus
+  1. Copy templates/pipeline.yml to .github/workflows/pipeline.yml (set its "with:"), plus
      templates/merge-when-green.yml and templates/dependabot.yml.
   2. Put deploy settings on the environments (variables) and secrets (see docs/onboarding.md).
   3. Make sure the automation app is installed on this repository.
