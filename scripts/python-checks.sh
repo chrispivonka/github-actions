@@ -20,7 +20,10 @@ if in_env ruff; then ruff=(uv run --no-sync ruff); else ruff=(uvx "ruff@${RUFF_V
 step "ruff format --check" "${ruff[@]}" format --check .
 step "ruff check" "${ruff[@]}" check --output-format=github .
 
-if [[ -f mypy.ini || -f .mypy.ini ]] || grep -qs '^\[tool\.mypy\]' pyproject.toml || grep -qs '^\[mypy' setup.cfg; then
+# mypy exits with an error when there's nothing to check, so a project without Python files
+# yet (only tooling config) skips it.
+has_py=$(git ls-files -- '*.py' '*.pyi' 2>/dev/null | head -n1)
+if [[ -n $has_py ]] && { [[ -f mypy.ini || -f .mypy.ini ]] || grep -qs '^\[tool\.mypy\]' pyproject.toml || grep -qs '^\[mypy' setup.cfg; }; then
   if in_env mypy; then step "mypy" uv run --no-sync mypy .; else warn "mypy is configured but not installed; add it to the dev dependencies"; fi
 fi
 
