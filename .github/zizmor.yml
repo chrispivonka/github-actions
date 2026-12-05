@@ -1,0 +1,14 @@
+# zizmor configuration for this repository (consumer repositories get scripts/zizmor.yml).
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "chrispivonka/github-actions/*": ref-pin
+        "*": hash-pin
+  self-repository:
+    # It suggests `$/...` for same-repository references. A live probe (2026-12-04) confirmed
+    # that `./` and `$/` resolve identically inside a reusable workflow called from another
+    # repository: this repository, at the commit that is running. `./` stays because
+    # actionlint 1.7.12 rejects `$/` (and, with `./`, type-checks the nested calls' inputs).
+    # Switch once actionlint supports `$/` (see docs/maintaining.md).
+    disable: true

@@ -1,0 +1,69 @@
+# The pipeline. This file is the same in every repository: only the `with:` block differs.
+#
+#   pull request   CI → preview deploys (their URLs are commented on the pull request)
+#   PR closed      preview clean-up
+#   merge to main  CI → release, if feat/fix/perf/refactor/revert/breaking merged → production
+#   manual run     redeploy a release tag to production (rollback)
+#
+# CI detects the languages and tools in the repository; nothing to configure for it. Every
+# input: https://github.com/chrispivonka/github-actions/blob/main/docs/reference.md
+name: Pipeline
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Release tag (or commit) to deploy to production
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: pipeline-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pipeline:
+    uses: chrispivonka/github-actions/.github/workflows/pipeline.yml@v1
+    # Keep all of these, even where a repository doesn't deploy: GitHub checks them against every
+    # job inside pipeline.yml, including ones that won't run.
+    permissions:
+      contents: write # release tags and notes
+      pull-requests: write # preview links
+      id-token: write # AWS without stored keys, GitHub Pages, release provenance
+      pages: write # GitHub Pages
+      attestations: write # release provenance
+    secrets: inherit # zizmor: ignore[secrets-inherit] the only way GitHub Environment secrets reach a reusable workflow
+    # Delete `with:` entirely for a repository that only needs CI and releases.
+    with:
+      deploy: |
+        - target: vercel
+      # Several deployments, each with its target's options:
+      #   - target: aws-sam
+      #     path: api
+      #     url-output: ApiUrl
+      #   - target: aws-s3-site
+      #     path: site
+      #     stack-template: infra/site.yml
+      #   - target: cloudflare-workers
+      #     neon-branch: true
+      #     migrate-command: npm run db:migrate
+      #   - target: github-pages
+      #     build-command: bundle exec jekyll build -d _site
+      #     output-dir: _site
+      #   - target: script
+      #     command: npx sst deploy --stage "$ENVIRONMENT"
+      #     aws: true
+      # Files attached to every release:
+      # release-assets: npm run build:release
+      # release-files: release/*
+      # CI extras:
+      # e2e: true
+      # lighthouse: true
+      # link-check: true
+      # custom-checks: ./scripts/smoke-test.sh

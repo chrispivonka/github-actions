@@ -1,0 +1,145 @@
+name: Set up project
+description: >-
+  Installs the toolchains a project directory needs (Node with npm/pnpm/bun, Python with uv,
+  Go, Ruby) at the versions the repository pins, restores caches, and installs dependencies
+  from the lockfile without modifying it. Internal to chrispivonka/github-actions.
+
+inputs:
+  directory:
+    description: Project directory, relative to the repository root.
+    default: .
+  install:
+    description: Install dependencies after setting up toolchains.
+    default: "true"
+  node:
+    description: auto (when package.json exists), true or false.
+    default: auto
+  python:
+    description: auto (when pyproject.toml, uv.lock or requirements.txt exists), true or false.
+    default: auto
+  go:
+    description: auto (when go.mod exists), true or false.
+    default: auto
+  ruby:
+    description: auto (when Gemfile exists), true or false.
+    default: auto
+
+outputs:
+  node:
+    description: '"true" when Node was set up.'
+    value: ${{ steps.info.outputs.node }}
+  pm:
+    description: npm, pnpm or bun.
+    value: ${{ steps.info.outputs.pm }}
+  run:
+    description: Command prefix that runs a package.json script, e.g. "npm run".
+    value: ${{ steps.info.outputs.run }}
+  exec:
+    description: Command prefix that runs a locally installed binary, e.g. "npx --no-install".
+    value: ${{ steps.info.outputs.exec }}
+  python:
+    description: '"true" when Python (uv) was set up.'
+    value: ${{ steps.info.outputs.python }}
+  go:
+    description: '"true" when Go was set up.'
+    value: ${{ steps.info.outputs.go }}
+
+runs:
+  using: composite
+  steps:
+    - id: info
+      shell: bash
+      env:
+        DIR: ${{ inputs.directory }}
+        WANT_NODE: ${{ inputs.node }}
+        WANT_PYTHON: ${{ inputs.python }}
+        WANT_GO: ${{ inputs.go }}
+        WANT_RUBY: ${{ inputs.ruby }}
+      run: '"$GITHUB_ACTION_PATH/../../scripts/project-info.sh" "$DIR" "$WANT_NODE" "$WANT_PYTHON" "$WANT_GO" "$WANT_RUBY"'
+
+    # pnpm has to exist before setup-node so setup-node can cache its store.
+    # pnpm reads its version from packageManager; passing a version as well is an error.
+    - if: steps.info.outputs.pm == 'pnpm' && steps.info.outputs.pm-file != ''
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        package_json_file: ${{ steps.info.outputs.pm-file }}
+    - if: steps.info.outputs.pm == 'pnpm' && steps.info.outputs.pm-file == ''
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: latest
+
+    - if: steps.info.outputs.node == 'true'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: ${{ steps.info.outputs.node-version-file }}
+        node-version: ${{ steps.info.outputs.node-version }}
+        cache: ${{ (steps.info.outputs.pm == 'npm' || steps.info.outputs.pm == 'pnpm') && steps.info.outputs.pm || '' }}
+        cache-dependency-path: ${{ steps.info.outputs.lockfile }}
+        package-manager-cache: false
+
+    - if: steps.info.outputs.pm == 'bun'
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ steps.info.outputs.bun-version }}
+        bun-version-file: ${{ steps.info.outputs.bun-version-file }}
+
+    - if: steps.info.outputs.pm == 'bun'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ hashFiles(steps.info.outputs.lockfile) }}
+        restore-keys: bun-${{ runner.os }}-
+
+    - if: steps.info.outputs.python == 'true'
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        working-directory: ${{ inputs.directory }}
+        enable-cache: true
+        cache-dependency-glob: ${{ steps.info.outputs.python-lock }}
+
+    - if: steps.info.outputs.go == 'true'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ inputs.directory }}/go.mod
+        cache-dependency-path: ${{ inputs.directory }}/go.sum
+
+    - if: steps.info.outputs.ruby == 'true'
+      uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+      with:
+        working-directory: ${{ inputs.directory }}
+        bundler-cache: ${{ inputs.install == 'true' }}
+
+    - if: inputs.install == 'true' && steps.info.outputs.node == 'true'
+      shell: bash
+      working-directory: ${{ steps.info.outputs.lockdir }}
+      env:
+        PM: ${{ steps.info.outputs.pm }}
+      run: |
+        case $PM in
+          npm) npm ci --no-audit --no-fund ;;
+          pnpm) pnpm install --frozen-lockfile ;;
+          bun) bun install --frozen-lockfile ;;
+        esac
+
+    - if: inputs.install == 'true' && steps.info.outputs.python == 'true'
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: | # zizmor: ignore[github-env] writes only the workspace's own .venv path, never input
+        if [[ -f uv.lock ]]; then
+          uv sync --locked --all-extras --all-groups
+        else
+          uv venv --quiet
+          for f in requirements.txt requirements-dev.txt; do
+            if [[ -f $f ]]; then uv pip install --quiet -r "$f"; fi
+          done
+          if grep -qs '^\[project\]' pyproject.toml; then uv pip install --quiet -e .; fi
+        fi
+        # Activate the environment for later steps, so plain `python`, `pytest` and console
+        # scripts (custom checks, tasks, builds) see the installed dependencies.
+        echo "VIRTUAL_ENV=$PWD/.venv" >>"$GITHUB_ENV"
+        echo "$PWD/.venv/bin" >>"$GITHUB_PATH"
+
+    - if: inputs.install == 'true' && steps.info.outputs.go == 'true'
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: go mod download

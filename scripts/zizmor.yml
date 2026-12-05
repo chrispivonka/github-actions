@@ -1,0 +1,11 @@
+# Default zizmor configuration for repositories using chrispivonka/github-actions.
+# A repository can replace it entirely with its own .github/zizmor.yml.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # This repository's reusable workflows are referenced by their moving major tag
+        # (@v1) on purpose: fixes reach every repo at once, and v1 only moves after the
+        # self-tests pass. Everything else must be pinned to a full commit SHA.
+        "chrispivonka/github-actions/*": ref-pin
+        "*": hash-pin

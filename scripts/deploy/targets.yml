@@ -1,0 +1,270 @@
+# Deployment targets: the schema of pipeline.yml's `deploy` input.
+#
+# Every deployment, whatever its target, runs the same job (deploy.yml):
+#   check out → load the environment's settings → toolchains → cloud credentials → build →
+#   deploy → post-deploy → report the URL
+# A target only decides how those steps are filled in: its options (below) and its fixed
+# settings (`fixed`), which users can't change. scripts/plan.sh applies the defaults, rejects
+# unknown options, and hands deploy.yml one fully resolved object per deployment.
+# docs/reference.md is generated from this file.
+#
+# Adding a host: a target here, scripts/deploy/<target>.sh, a test in scripts/tests/run.sh.
+
+# Settings every target starts from; a target's `fixed` overrides them.
+fixed:
+  toolchain: project # project: actions/setup-project in `path`; sam: the template's runtimes
+  install: true # install the project's dependencies
+  aws: false # assume the environment's AWS_ROLE_ARN through OIDC
+  secrets: "" # secrets the target always needs
+  environment: "" # environment name instead of preview/production
+  per-pr-preview: false # each pull request gets its own preview, instead of one shared slot
+
+# Options every target accepts.
+common:
+  target:
+    required: true
+    description: Where it deploys; one of the targets below.
+  name:
+    default: ""
+    description: Label for job names, preview comments and concurrency. Defaults to the last directory of `path`, or the target.
+  path:
+    default: .
+    description: Project directory, relative to the repository root.
+  preview:
+    description: Also deploy pull requests to the `preview` environment. The default depends on the target.
+  secret-env:
+    default: ""
+    description: Names of the environment's secrets to expose to the build, deploy and post-deploy steps (variables are always exposed). Required in production; on previews, ones the preview environment doesn't have are skipped, so production-only secrets stay out of previews.
+  post-deploy:
+    default: ""
+    description: Shell commands run in `path` after deploying (smoke tests, extra publishing). DEPLOY_URL is set.
+  url:
+    default: ""
+    description: URL to show for the deployment when the target doesn't report one.
+  neon-branch:
+    default: false
+    description: >-
+      Give each pull request's preview its own Neon database branch (made from the project's
+      default branch, deleted when the pull request closes), which also makes previews one per
+      pull request. Needs the NEON_PROJECT_ID variable and NEON_API_KEY secret. The branch's
+      connection string is exposed to the build, deploy and post-deploy steps as
+      neon-database-var, and in full as NEON_URL, NEON_URL_POOLED, NEON_HOST, NEON_HOST_POOLED.
+  neon-database-var:
+    default: DATABASE_URL
+    description: Name the preview's Neon connection string is exposed as (cloudflare-workers also passes it to the preview as a Worker var).
+  neon-role:
+    default: neondb_owner
+    description: Neon role the connection strings use.
+  neon-database:
+    default: neondb
+    description: Neon database the connection strings use.
+  neon-expires-in-days:
+    default: ""
+    description: Delete a preview's branch after this many days even if the pull request stays open.
+
+targets:
+  aws-s3-site:
+    description: >-
+      Static site to S3 behind CloudFront. Optionally deploys the CloudFormation stack that owns
+      the bucket and distribution first, then uploads with CloudFront-safe cache headers
+      (fingerprinted assets cached for a year, everything else revalidated), removes stale files
+      and invalidates the cache. Environment variables: AWS_ROLE_ARN, AWS_REGION (default
+      us-east-1) unless aws-role or aws-region say otherwise, and S3_BUCKET, CLOUDFRONT_DISTRIBUTION_ID, SITE_URL unless set below or output by
+      the stack (BucketName, DistributionId, SiteUrl).
+    preview: false
+    fixed:
+      aws: true
+    options:
+      aws-role:
+        default: AWS_ROLE_ARN
+        description: Name of the environment variable (or secret) that holds the IAM role ARN to assume.
+      aws-region:
+        default: ""
+        description: AWS region. Defaults to the AWS_REGION variable (or secret), else us-east-1.
+      build:
+        default: build
+        description: package.json script that builds the site, run if the project defines it; empty for none.
+      build-command:
+        default: ""
+        description: Shell command that builds the site instead (e.g. `hugo --minify`).
+      output-dir:
+        default: dist
+        description: Build output directory, relative to `path`.
+      bucket:
+        default: ""
+        description: S3 bucket. Defaults to the S3_BUCKET variable or the stack's BucketName output.
+      distribution-id:
+        default: ""
+        description: CloudFront distribution. Defaults to CLOUDFRONT_DISTRIBUTION_ID or the stack's DistributionId output.
+      stack-template:
+        default: ""
+        description: CloudFormation template (relative to `path`) to deploy before uploading.
+      stack-name:
+        default: ""
+        description: Stack name. Defaults to <repository>-<name>-<environment>, or <repository>-<environment> for an unnamed deployment at the repository root.
+      stack-parameters:
+        default: ""
+        description: Newline-separated Key=Value parameter overrides; ${VAR} expands from the environment.
+      prefix:
+        default: ""
+        description: Key prefix inside the bucket, for sites served from a sub-path.
+      immutable-patterns:
+        default: assets/* _astro/* _next/static/* static/*
+        description: Globs (relative to output-dir) of fingerprinted files that can be cached forever.
+      asset-cache-control:
+        default: public, max-age=31536000, immutable
+        description: Cache-Control for immutable-patterns.
+      default-cache-control:
+        default: public, max-age=0, must-revalidate
+        description: Cache-Control for everything else.
+      delete:
+        default: true
+        description: Remove files from the bucket that are no longer part of the site.
+      invalidation-paths:
+        default: /*
+        description: CloudFront paths to invalidate after uploading.
+
+  aws-sam:
+    description: >-
+      AWS SAM or CloudFormation application. Installs the runtimes the template's functions use,
+      runs `sam build`, and deploys with `sam deploy --resolve-s3` (SAM manages the artifact bucket).
+      Stack outputs are passed to post-deploy as STACK_OUTPUTS (JSON). Environment variables:
+      AWS_ROLE_ARN, AWS_REGION (default us-east-1).
+    preview: false
+    fixed:
+      toolchain: sam
+      install: false
+      aws: true
+    options:
+      aws-role:
+        default: AWS_ROLE_ARN
+        description: Name of the environment variable (or secret) that holds the IAM role ARN to assume.
+      aws-region:
+        default: ""
+        description: AWS region. Defaults to the AWS_REGION variable (or secret), else us-east-1.
+      template:
+        default: template.yaml
+        description: Template file, relative to `path`.
+      stack-name:
+        default: ""
+        description: Stack name. Defaults to samconfig.toml's, else <repository>-<name>-<environment> (<repository>-<environment> for an unnamed deployment at the repository root).
+      config-env:
+        default: ""
+        description: samconfig.toml environment section to use.
+      parameter-overrides:
+        default: ""
+        description: Newline-separated Key=Value overrides; ${VAR} expands from the environment.
+      capabilities:
+        default: CAPABILITY_IAM CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND
+        description: CloudFormation capabilities to grant.
+      url-output:
+        default: ""
+        description: Name of the stack output that holds the URL to show for the deployment.
+
+  cloudflare-workers:
+    description: >-
+      Cloudflare Workers with the project's own wrangler. Production syncs secrets, applies D1
+      migrations, runs migrate-command, then `wrangler deploy`. Previews upload a version with a
+      `pr-<number>` alias: a separate URL per pull request that never takes production traffic.
+      Environment variable: CLOUDFLARE_ACCOUNT_ID. Secret: CLOUDFLARE_API_TOKEN.
+    preview: true
+    fixed:
+      secrets: CLOUDFLARE_API_TOKEN
+      per-pr-preview: true
+    options:
+      build:
+        default: build
+        description: package.json script run before wrangler if the project defines it; empty for none.
+      build-command:
+        default: ""
+        description: Shell command run before wrangler instead.
+      wrangler-config:
+        default: ""
+        description: Path to the wrangler config, if not the default.
+      wrangler-env:
+        default: ""
+        description: Wrangler environment (--env), if the config defines several.
+      d1-database:
+        default: ""
+        description: D1 database whose migrations are applied before a production deploy.
+      migrate-command:
+        default: ""
+        description: Shell command that migrates the database before deploying (on previews with neon-branch, against the pull request's branch).
+      sync-secrets:
+        default: ""
+        description: Secret names copied into the Worker before a production deploy, so GitHub stays the source of truth.
+
+  vercel:
+    description: >-
+      Vercel, deployed from Actions rather than Vercel's Git integration, so the pipeline's checks
+      gate production and GitHub Environments hold the configuration. Copies sync-env into the
+      Vercel project, then `vercel pull`, `vercel build`, `vercel deploy --prebuilt`. Each pull
+      request gets its own preview URL. Environment variables: VERCEL_ORG_ID, VERCEL_PROJECT_ID.
+      Secret: VERCEL_TOKEN. Turn off Vercel's Git deployments (`"git": {"deploymentEnabled": false}`).
+    preview: true
+    fixed:
+      install: false # vercel build installs dependencies itself
+      secrets: VERCEL_TOKEN
+      per-pr-preview: true
+    options:
+      project-id:
+        default: ""
+        description: Vercel project, for repositories with several. Defaults to the VERCEL_PROJECT_ID variable.
+      sync-env:
+        default: ""
+        description: Variable and secret names copied into the Vercel project before each deploy (secrets as sensitive values).
+
+  github-pages:
+    description: >-
+      GitHub Pages through Actions (Settings → Pages → Source: GitHub Actions). Builds, uploads the
+      output as the Pages artifact, and deploys it. Uses the `github-pages` environment, which
+      GitHub creates; there are no Pages previews.
+    preview: unsupported
+    fixed:
+      environment: github-pages
+    options:
+      build:
+        default: build
+        description: package.json script that builds the site, run if the project defines it; empty for none.
+      build-command:
+        default: ""
+        description: Shell command that builds the site instead (e.g. `bundle exec jekyll build -d _site`).
+      output-dir:
+        default: dist
+        description: Directory to publish, relative to `path` (`.` for a site with no build).
+
+  script:
+    description: >-
+      Any other host, through the repository's own command: the escape hatch for hosts without a
+      target yet (SST, Google Apps Script, ...). The command can write the deployed URL to the
+      file named by $DEPLOY_URL_FILE. Once a second repository needs the same host, add a target.
+    preview: false
+    options:
+      command:
+        required: true
+        description: Shell command that deploys, run in `path`.
+      build:
+        default: ""
+        description: package.json script to run first, if the project defines it.
+      build-command:
+        default: ""
+        description: Shell command to run first.
+      install:
+        default: true
+        description: Install the project's dependencies first (with toolchain project).
+      toolchain:
+        default: project
+        allowed: [project, sam]
+        description: "project: the toolchains `path`'s own files pin; sam: the language runtimes the SAM template in `path` uses (for commands that run sam build)."
+      template:
+        default: template.yaml
+        description: The SAM template, relative to `path`, whose runtimes toolchain sam installs.
+      aws:
+        default: false
+        description: Assume an IAM role through OIDC (see aws-role) before running the command.
+      aws-role:
+        default: AWS_ROLE_ARN
+        description: Name of the environment variable (or secret) that holds the IAM role ARN to assume.
+      aws-region:
+        default: ""
+        description: AWS region. Defaults to the AWS_REGION variable (or secret), else us-east-1.

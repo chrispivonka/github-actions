@@ -1,0 +1,18 @@
+# Merges this repository's eligible pull requests (the owner's, Dependabot patch/minor
+# updates, automation PRs) once the pipeline passes. See auto-merge.yml.
+name: Merge when green
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] runs the default branch's definition and never checks out PR code
+    workflows: [Pipeline]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    uses: ./.github/workflows/auto-merge.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    secrets: inherit # zizmor: ignore[secrets-inherit] needs the automation environment's app key
