@@ -76,6 +76,11 @@ deploy: |
 | `secret-env` | `""` | Names of the environment's secrets to expose to the build, deploy and post-deploy steps (variables are always exposed). |
 | `post-deploy` | `""` | Shell commands run in `path` after deploying (smoke tests, extra publishing). DEPLOY_URL is set. |
 | `url` | `""` | URL to show for the deployment when the target doesn't report one. |
+| `neon-branch` | `false` | Give each pull request's preview its own Neon database branch (made from the project's default branch, deleted when the pull request closes), which also makes previews one per pull request. Needs the NEON_PROJECT_ID variable and NEON_API_KEY secret. The branch's connection string is exposed to the build, deploy and post-deploy steps as neon-database-var, and in full as NEON_URL, NEON_URL_POOLED, NEON_HOST, NEON_HOST_POOLED. |
+| `neon-database-var` | `DATABASE_URL` | Name the preview's Neon connection string is exposed as (cloudflare-workers also passes it to the preview as a Worker var). |
+| `neon-role` | `neondb_owner` | Neon role the connection strings use. |
+| `neon-database` | `neondb` | Neon database the connection strings use. |
+| `neon-expires-in-days` | `""` | Delete a preview's branch after this many days even if the pull request stays open. |
 
 ### aws-s3-site
 
@@ -121,7 +126,7 @@ Previews: off by default (`preview: true` deploys pull requests to the shared `p
 
 ### cloudflare-workers
 
-> Cloudflare Workers with the project's own wrangler. Production syncs secrets, applies D1 migrations, runs migrate-command, then `wrangler deploy`. Previews upload a version with a `pr-<number>` alias: a separate URL per pull request that never takes production traffic. With neon-branch, each pull request also gets its own Neon database branch, deleted when it closes. Environment variables: CLOUDFLARE_ACCOUNT_ID, NEON_PROJECT_ID (with neon-branch). Secrets: CLOUDFLARE_API_TOKEN, NEON_API_KEY (with neon-branch).
+> Cloudflare Workers with the project's own wrangler. Production syncs secrets, applies D1 migrations, runs migrate-command, then `wrangler deploy`. Previews upload a version with a `pr-<number>` alias: a separate URL per pull request that never takes production traffic. Environment variable: CLOUDFLARE_ACCOUNT_ID. Secret: CLOUDFLARE_API_TOKEN.
 
 Previews: on by default, one per pull request.
 
@@ -134,8 +139,6 @@ Previews: on by default, one per pull request.
 | `d1-database` | `""` | D1 database whose migrations are applied before a production deploy. |
 | `migrate-command` | `""` | Shell command that migrates the database before deploying (on previews with neon-branch, against the pull request's branch). |
 | `sync-secrets` | `""` | Secret names copied into the Worker before a production deploy, so GitHub stays the source of truth. |
-| `neon-branch` | `false` | Give each pull request preview its own Neon database branch. |
-| `neon-database-var` | `DATABASE_URL` | Name the preview's Neon connection string is exposed as (to migrate-command and, as a Worker var, to the preview). |
 
 ### github-pages
 

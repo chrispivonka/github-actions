@@ -18,7 +18,7 @@ export WRANGLER_OUTPUT_FILE_PATH="${RUNNER_TEMP:-/tmp}/wrangler-output.ndjson" W
 "${wrangler[@]}" --version
 message="${GITHUB_REPOSITORY:-} ${GITHUB_SHA::7} (run ${GITHUB_RUN_ID:-local})"
 
-if [[ -n ${NEON_URL:-} ]]; then export "$neon_var=$NEON_URL"; fi
+expose_neon
 migrate() {
   [[ -n $(opt migrate-command) ]] || return 0
   group "migrate-command"

@@ -112,6 +112,9 @@ expect "target settings fixed" "$(planned production | jq -c '.[] | select(.name
 expect "pages uses its environment" "$(planned production | jq -r '.[] | select(.target == "github-pages") | .environment')" github-pages
 expect "per-PR preview concurrency" "$(planned preview | jq -r '.[0].concurrency')" deploy-o/r-preview-vercel-pr-7
 expect "required secrets" "$(planned production | jq -r '.[0].secrets')" VERCEL_TOKEN
+DEPLOY=$'- target: script\n  command: ./deploy.sh\n  preview: true\n  neon-branch: true\n  neon-role: app_owner' PR_NUMBER=9 plan
+expect "a Neon branch makes previews per pull request" "$(planned preview | jq -r '.[0].concurrency')" deploy-o/r-preview-script-pr-9
+expect "Neon options reach any target" "$(planned cleanup | jq -c 'map([.target, ."neon-role"])')" '[["script","app_owner"]]'
 DEPLOY='' plan
 expect "no deploy input → no deployments" "$(planned production)" '[]'
 expect "single release component by default" "$(planned components)" '[{"name":"","path":"."}]'
@@ -175,7 +178,7 @@ missing=$(yq -r '.on.workflow_call.inputs | keys | .[]' "$ci" | while read -r k;
   [[ $(yq ".jobs.ci.with[\"$k\"]" "$pipeline") == "\${{ inputs.$k }}" ]] || echo "$k"; done)
 expect "passes every CI input through" "$missing" ""
 targets=$(yq -r '.targets | keys | .[]' "$root/scripts/deploy/targets.yml" | grep -v '^github-pages$' | sort | tr '\n' ' ')
-scripts_present=$(find "$scripts/deploy" -name '*.sh' ! -name build.sh ! -name aws.sh -exec basename {} .sh \; | sort | tr '\n' ' ')
+scripts_present=$(find "$scripts/deploy" -name '*.sh' ! -name build.sh ! -name aws.sh ! -name post-deploy.sh -exec basename {} .sh \; | sort | tr '\n' ' ')
 expect "a script per deployment target" "$scripts_present" "$targets"
 
 echo "shellcheck"

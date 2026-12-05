@@ -40,3 +40,7 @@ is_valid_env_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
 
 # opt NAME — an option of the deployment in $DEPLOYMENT (resolved by plan.sh), as a string.
 opt() { jq -r --arg k "$1" 'if has($k) then .[$k] | tostring else "" end' <<<"${DEPLOYMENT:?}"; }
+
+# expose_neon — exports a preview's Neon connection string (NEON_URL) under the deployment's
+# neon-database-var name, for builds, migrations and deploy commands.
+expose_neon() { if [[ -n ${NEON_URL:-} ]]; then export "$(opt neon-database-var)=$NEON_URL"; fi; }

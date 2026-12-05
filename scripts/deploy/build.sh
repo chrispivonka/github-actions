@@ -6,6 +6,7 @@
 # Runs in the deployment's path.
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
+expose_neon
 command=$(opt build-command)
 script=$(opt build)
 if [[ -n $command ]]; then

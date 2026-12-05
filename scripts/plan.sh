@@ -72,6 +72,7 @@ resolved=$(jq -c --argjson s "$schema" '
     | .name = (if .name != "" then .name
                elif .path != "." then (.path | rtrimstr("/") | split("/") | last)
                else .target end)
+    | ."per-pr-preview" = (."per-pr-preview" or ."neon-branch")
     | .secrets = ([.secrets, ."secret-env", (."sync-secrets" // "")] | map(select(. != "")) | join(" "))
     | ."optional-secrets" = (."sync-env" // "")
   ]' <<<"$deploy")
@@ -88,7 +89,7 @@ production=$(jq -c --arg repo "$repo" '[ .[]
 preview=$(jq -c --arg repo "$repo" --arg pr "$pr" '[ .[] | select(.preview)
   | .stage = "preview"
   | .environment = "preview"
-  | .neon = (."neon-branch" // false)
+  | .neon = ."neon-branch"
   | .concurrency = "deploy-\($repo)-preview-\(.name)\(if ."per-pr-preview" and $pr != "" then "-pr-\($pr)" else "" end)" ]' <<<"$resolved")
 
 cleanup=$(jq -c '[ .[] | select(.neon) ]' <<<"$preview")

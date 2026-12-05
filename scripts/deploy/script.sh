@@ -6,6 +6,7 @@
 # Runs in the deployment's path.
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
+expose_neon
 export DEPLOY_URL_FILE="${RUNNER_TEMP:-/tmp}/deploy-url"
 : >"$DEPLOY_URL_FILE"
 bash -euo pipefail -c "$(opt command)"
