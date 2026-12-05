@@ -73,7 +73,9 @@ done < <(git ls-files -s | awk '$1 == "100755" { $1=$2=$3=""; sub(/^ +/, ""); pr
 # --- Pull requests: keep only the projects the change touches -------------------------
 changed=()
 if [[ -n ${BASE_SHA:-} ]]; then
-  mapfile -t changed < <(git diff --name-only "$BASE_SHA" HEAD)
+  # --no-renames: names are all this needs (both sides of a move), and rename detection would
+  # fetch file contents, which a partial clone of a private repository has no credentials for.
+  mapfile -t changed < <(git diff --name-only --no-renames "$BASE_SHA" HEAD)
 fi
 
 project_dirs=()
