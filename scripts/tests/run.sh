@@ -112,6 +112,9 @@ expect "target settings fixed" "$(planned production | jq -c '.[] | select(.name
 expect "pages uses its environment" "$(planned production | jq -r '.[] | select(.target == "github-pages") | .environment')" github-pages
 expect "per-PR preview concurrency" "$(planned preview | jq -r '.[0].concurrency')" deploy-o/r-preview-vercel-pr-7
 expect "required secrets" "$(planned production | jq -r '.[0].secrets')" VERCEL_TOKEN
+DEPLOY=$'- target: cloudflare-workers\n  secret-env: DB_ADMIN' PR_NUMBER=7 plan
+expect "secret-env required in production" "$(planned production | jq -r '.[0].secrets')" "CLOUDFLARE_API_TOKEN DB_ADMIN"
+expect "secret-env optional on previews" "$(planned preview | jq -c '.[0] | [.secrets, ."optional-secrets"]')" '["CLOUDFLARE_API_TOKEN","DB_ADMIN"]'
 DEPLOY=$'- target: script\n  command: ./deploy.sh\n  preview: true\n  neon-branch: true\n  neon-role: app_owner' PR_NUMBER=9 plan
 expect "a Neon branch makes previews per pull request" "$(planned preview | jq -r '.[0].concurrency')" deploy-o/r-preview-script-pr-9
 expect "Neon options reach any target" "$(planned cleanup | jq -c 'map([.target, ."neon-role"])')" '[["script","app_owner"]]'

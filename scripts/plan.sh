@@ -86,7 +86,12 @@ production=$(jq -c --arg repo "$repo" '[ .[]
   | .neon = false
   | .concurrency = "deploy-\($repo)-production-\(.name)" ]' <<<"$resolved")
 
-preview=$(jq -c --arg repo "$repo" --arg pr "$pr" '[ .[] | select(.preview)
+# On previews only the target's own secrets are required: secrets the deployment names may live
+# in the production environment alone, which keeps production credentials out of previews.
+preview=$(jq -c --arg repo "$repo" --arg pr "$pr" --argjson s "$schema" '[ .[] | select(.preview)
+  | ($s.fixed.secrets as $base | ($s.targets[.target].fixed.secrets // $base)) as $own
+  | ."optional-secrets" = ([(.secrets | split(" ") - ($own | split(" ")) | join(" ")), ."optional-secrets"] | map(select(. != "")) | join(" "))
+  | .secrets = $own
   | .stage = "preview"
   | .environment = "preview"
   | .neon = ."neon-branch"

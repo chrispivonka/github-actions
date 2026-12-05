@@ -73,7 +73,7 @@ deploy: |
 | `name` | `""` | Label for job names, preview comments and concurrency. Defaults to the last directory of `path`, or the target. |
 | `path` | `.` | Project directory, relative to the repository root. |
 | `preview` |  | Also deploy pull requests to the `preview` environment. The default depends on the target. |
-| `secret-env` | `""` | Names of the environment's secrets to expose to the build, deploy and post-deploy steps (variables are always exposed). |
+| `secret-env` | `""` | Names of the environment's secrets to expose to the build, deploy and post-deploy steps (variables are always exposed). Required in production; on previews, ones the preview environment doesn't have are skipped, so production-only secrets stay out of previews. |
 | `post-deploy` | `""` | Shell commands run in `path` after deploying (smoke tests, extra publishing). DEPLOY_URL is set. |
 | `url` | `""` | URL to show for the deployment when the target doesn't report one. |
 | `neon-branch` | `false` | Give each pull request's preview its own Neon database branch (made from the project's default branch, deleted when the pull request closes), which also makes previews one per pull request. Needs the NEON_PROJECT_ID variable and NEON_API_KEY secret. The branch's connection string is exposed to the build, deploy and post-deploy steps as neon-database-var, and in full as NEON_URL, NEON_URL_POOLED, NEON_HOST, NEON_HOST_POOLED. |
