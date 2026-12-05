@@ -251,7 +251,14 @@ targets:
         description: Shell command to run first.
       install:
         default: true
-        description: Install the project's dependencies first.
+        description: Install the project's dependencies first (with toolchain project).
+      toolchain:
+        default: project
+        allowed: [project, sam]
+        description: "project: the toolchains `path`'s own files pin; sam: the language runtimes the SAM template in `path` uses (for commands that run sam build)."
+      template:
+        default: template.yaml
+        description: The SAM template, relative to `path`, whose runtimes toolchain sam installs.
       aws:
         default: false
         description: Assume an IAM role through OIDC (see aws-role) before running the command.

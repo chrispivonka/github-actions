@@ -58,6 +58,7 @@ fail_on "$(jq -c --argjson s "$schema" '
           ( $d | to_entries[] | . as $e | select($opts | has($e.key))
             | if ($e.value | type) == "object" or ($e.value | type) == "array" then "\($at): \($e.key) must be a single value, not a list or map."
               elif (($opts[$e.key].default | type) == "boolean" or $e.key == "preview") and ($e.value | type) != "boolean" then "\($at): \($e.key) must be true or false."
+              elif ($opts[$e.key].allowed // null) != null and (($opts[$e.key].allowed | index($e.value)) == null) then "\($at): \($e.key) must be one of \($opts[$e.key].allowed | join(", "))."
               elif $e.key == "name" and (($e.value | tostring) | test("^[A-Za-z0-9][A-Za-z0-9._-]*$") | not) then "\($at): name may only use letters, digits, \".\", \"_\" and \"-\"."
               else empty end ),
           ( if $d.preview == true and $s.targets[$d.target].preview == "unsupported" then "\($at): \($d.target) has no previews." else empty end )

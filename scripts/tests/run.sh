@@ -136,6 +136,7 @@ DEPLOY='- target: script' bad_plan "missing required option" 'command is require
 DEPLOY=$'- target: aws-s3-site\n  delete: "yes"' bad_plan "wrong type" 'delete must be true or false'
 DEPLOY=$'- target: github-pages\n  preview: true' bad_plan "preview where unsupported" 'github-pages has no previews'
 DEPLOY=$'- target: vercel\n- target: vercel' bad_plan "duplicate names" 'Two deployments are named "vercel"'
+DEPLOY=$'- target: script\n  command: x\n  toolchain: rust' bad_plan "a value that isn't allowed" 'toolchain must be one of project, sam'
 DEPLOY='target: vercel' bad_plan "a map instead of a list" 'deploy must be a YAML list'
 DEPLOY='- [' bad_plan "invalid YAML" "deploy isn't valid YAML"
 COMPONENTS='- name: WWW' bad_plan "bad component name" 'name must be lowercase'

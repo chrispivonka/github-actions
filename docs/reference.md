@@ -163,7 +163,9 @@ Previews: off by default (`preview: true` deploys pull requests to the shared `p
 | `command` | **required** | Shell command that deploys, run in `path`. |
 | `build` | `""` | package.json script to run first, if the project defines it. |
 | `build-command` | `""` | Shell command to run first. |
-| `install` | `true` | Install the project's dependencies first. |
+| `install` | `true` | Install the project's dependencies first (with toolchain project). |
+| `toolchain` | `project` | project: the toolchains `path`'s own files pin; sam: the language runtimes the SAM template in `path` uses (for commands that run sam build). |
+| `template` | `template.yaml` | The SAM template, relative to `path`, whose runtimes toolchain sam installs. |
 | `aws` | `false` | Assume an IAM role through OIDC (see aws-role) before running the command. |
 | `aws-role` | `AWS_ROLE_ARN` | Name of the environment variable (or secret) that holds the IAM role ARN to assume. |
 | `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable (or secret), else us-east-1. |
