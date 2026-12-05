@@ -155,12 +155,13 @@ plan_filter='
       or ($s.pages.wanted and ($s.pages.ok | not)) or $reapply ) as $settings
   | ( ($s.empty | not) and $s.workflows.open_pr == null and ($branch_blocked | not)
       and (($s.workflows.pipeline and $s.workflows.merge_when_green and $s.workflows.dependabot) | not) ) as $workflows
+  | (if $ARGS.named | has("can_add_workflows") then $ARGS.named.can_add_workflows else true end) as $can_add_workflows
   | {
       name: $s.name,
       tasks: ([ (if $branch and ($branch_blocked | not) and ($s.empty | not) then "branch" else empty end),
                 (if $settings then "settings" else empty end),
                 (if ($set | length) > 0 or ($missing | length) > 0 then "values" else empty end),
-                (if $workflows then "workflows" else empty end) ]),
+                (if $workflows and $can_add_workflows then "workflows" else empty end) ]),
       branch: (if $branch then (if $s.has_main then "switch" else "rename" end) else null end),
       settings_why: [
         (if $s.settings_ok | not then "merge settings" else empty end),
@@ -183,6 +184,7 @@ plan_filter='
         (if $s.empty then "empty repository: push a first commit, then re-run" else empty end),
         (if $s.deploy_error != "" then "pipeline.yml'\''s deploy input doesn'\''t resolve: \($s.deploy_error)" else empty end),
         (if $s.workflows.open_pr != null then "setup pull request waiting to be merged: \($s.workflows.open_pr)" else empty end),
+        (if $workflows and ($can_add_workflows | not) then "workflow files missing: adding them needs gh'\''s workflow scope (gh auth refresh -s workflow), then re-run" else empty end),
         (if ($s.other_rulesets | length) > 0 then "older rulesets to replace: \($s.other_rulesets | join(", "))" else empty end),
         (if $s.classic_protection then "classic branch protection on \($s.default_branch) to replace" else empty end)
       ])
@@ -384,6 +386,7 @@ preflight() {
   gh auth status >/dev/null 2>&1 || die "gh isn't signed in: run gh auth login"
   scopes=$(gh auth status 2>&1 | grep -m1 'Token scopes' || true)
   if [[ -n $scopes && $scopes != *workflow* ]]; then
+    workflow_scope=false
     warn "gh's token lacks the workflow scope, which adding workflow files needs: gh auth refresh -s workflow"
   fi
   [[ -n $owner ]] || owner=$(gh api user --jq .login)
@@ -407,7 +410,7 @@ as_app() { # as_app [--method M] PATH
     -H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com$1"
 }
 
-app_ok=false app_installation=""
+app_ok=false app_installation="" workflow_scope=true
 warn_app_reach() { # after a scan: repositories a "selected repositories" installation leaves out
   [[ -f $work/app-repos ]] || return 0
   local missing
@@ -611,7 +614,7 @@ make_plan() { # make_plan REPO: writes $work/plan/REPO.json
       '{name: $r, tasks: [], set: [], missing: [], optional_missing: [], notes: ["couldn'\''t check this repository: \($e)"], error: true}' >"$work/plan/$r.json"
     return
   fi
-  jq --argjson vals "$(jq -c 'map(del(.value))' "$work/values/$r.json")" --argjson reapply "$reapply" \
+  jq --argjson vals "$(jq -c 'map(del(.value))' "$work/values/$r.json")" --argjson reapply "$reapply" --argjson can_add_workflows "$workflow_scope" \
     "$plan_filter" "$work/status/$r.json" >"$work/plan/$r.json"
 }
 
@@ -684,6 +687,14 @@ describe() { # describe REPO: what's off and what would happen
     end' "$p"
   if [[ -s $work/status/$r.err ]]; then sed 's/^/  (scan) /' "$work/status/$r.err" | head -n3; fi
 }
+
+attention() { # notes for repositories that have nothing to do but need you
+  local r
+  for r in "${selected[@]}"; do
+    jq -r --arg y "$yellow" --arg z "$reset" 'select((.tasks | length) == 0) | .name as $n | .notes[] | "\($y)!\($z) \($n): " + .' "$work/plan/$r.json"
+  done
+}
+
 
 pending() { # repositories with something to do
   local r
@@ -953,6 +964,7 @@ interactive() {
     while true; do
       heading "Status"
       print_table
+      attention
       mapfile -t todo < <(pending)
       choice=$(gum choose --header "What now?" \
         "Set up what's missing (${#todo[@]} repositor$( ((${#todo[@]} == 1)) && echo y || echo ies))" \
@@ -1012,6 +1024,7 @@ scan_all
 warn_app_reach
 heading "Status"
 print_table
+attention
 mapfile -t todo < <(pending)
 if ! $yes && ! $dry; then
   say ""

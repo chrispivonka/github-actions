@@ -236,6 +236,8 @@ expect "plan: still missing; both environments → one repository-level value" \
   "$(jq -c '[.missing[] | "\(.name) \(.env)"]' <<<"$p")" '["API_KEY production","CLOUDFLARE_ACCOUNT_ID preview","NEON_API_KEY preview","NEON_PROJECT_ID preview","SITE_ROLE production","VERCEL_PROJECT_ID "]'
 p=$(setup_plan '[]' "$(jq '.default_branch = "master" | .has_main = false | .needs = [] | .label_ok = false | .workflows.dependabot = false' <<<"$status")")
 expect "plan: rename master, settings, workflow files" "$(jq -c '[.tasks, .branch, .settings_why]' <<<"$p")" '[["branch","settings","workflows"],"rename",["no-auto-merge label"]]'
+p=$(jq -c --argjson vals '[]' --argjson reapply false --argjson can_add_workflows false "$plan_filter" <<<"$(jq '.workflows.pipeline = false' <<<"$status")")
+expect "plan: workflow files wait for gh's workflow scope" "$(jq -c '[(.tasks | index("workflows")), (.notes | map(test("workflow scope")) | any)]' <<<"$p")" '[null,true]'
 p=$(setup_plan '[]' "$(jq '.default_branch = "dev" | .default_ahead = 2 | .needs = [] | .workflows.pipeline = false' <<<"$status")")
 expect "plan: no branch switch while the default branch is ahead of main" "$(jq -c '[.tasks, (.notes | length)]' <<<"$p")" '[[],1]'
 printf '%s\n' package.json web/package.json node_modules/a/package.json uv.lock pyproject.toml tools/requirements.txt \
