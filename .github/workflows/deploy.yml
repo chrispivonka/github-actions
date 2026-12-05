@@ -1,0 +1,219 @@
+# Deploy: the one job every deployment runs, whatever the host. Called by pipeline.yml with
+# the deployments scripts/plan.sh resolved from the `deploy` input (one matrix leg each).
+#
+#   check out → load the environment's settings → toolchains → cloud credentials → build →
+#   deploy (scripts/deploy/<target>.sh) → post-deploy → report the URL
+#
+# Steps a target doesn't need are skipped; scripts/deploy/targets.yml says which. With
+# `cleanup: true` it instead removes what previews left behind (Neon branches) when a pull
+# request closes.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      deployments:
+        description: JSON list of resolved deployments from scripts/plan.sh (all for the same environment).
+        type: string
+        required: true
+      ref:
+        description: Commit, branch or tag to deploy. Defaults to the triggering commit.
+        type: string
+        default: ""
+      cleanup:
+        description: Clean up after closed pull requests' previews instead of deploying.
+        type: boolean
+        default: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOLKIT: ${{ github.workspace }}/.git/gha-toolkit
+
+jobs:
+  deploy:
+    name: ${{ matrix.d.stage == 'preview' && 'Preview' || 'Deploy' }} ${{ matrix.d.name }}
+    if: ${{ !inputs.cleanup }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        d: ${{ fromJSON(inputs.deployments) }}
+    permissions:
+      contents: read
+      id-token: write # AWS through OIDC; GitHub Pages
+      pages: write
+      pull-requests: write # preview comments
+    environment:
+      name: ${{ matrix.d.environment }}
+      url: ${{ steps.deploy.outputs.url || steps.pages.outputs.page_url }}
+    concurrency:
+      group: ${{ matrix.d.concurrency }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+
+      # Settings: every variable of the environment, plus only the secrets this deployment names.
+      - name: Load environment configuration
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+          SECRETS_JSON: ${{ toJSON(secrets) }} # zizmor: ignore[overprovisioned-secrets] only the names the deployment lists are exported
+          SECRET_NAMES: ${{ matrix.d.secrets }}
+          OPTIONAL_SECRET_NAMES: ${{ matrix.d.optional-secrets }}
+        run: '"$TOOLKIT/scripts/export-env.sh"'
+
+      # Toolchains: the project's own (from its version files), or a SAM template's runtimes.
+      - id: setup
+        if: matrix.d.toolchain == 'project'
+        uses: ./.git/gha-toolkit/actions/setup-project
+        with:
+          directory: ${{ matrix.d.path }}
+          install: ${{ matrix.d.install }}
+      - id: runtimes
+        if: matrix.d.toolchain == 'sam'
+        working-directory: ${{ matrix.d.path }}
+        env:
+          TEMPLATE: ${{ matrix.d.template }}
+          DIR: ${{ matrix.d.path }}
+        run: |
+          "$TOOLKIT/scripts/sam-runtimes.sh"
+          gomod=$(find . -name go.mod -not -path '*/.aws-sam/*' | head -n1)
+          echo "go-mod=${gomod:+$DIR/${gomod#./}}" >>"$GITHUB_OUTPUT"
+      - if: steps.runtimes.outputs.python != ''
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.runtimes.outputs.python }}
+      - if: steps.runtimes.outputs.node != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.runtimes.outputs.node }}
+          package-manager-cache: false
+      - if: steps.runtimes.outputs.go == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ steps.runtimes.outputs.go-mod }}
+          go-version: ${{ steps.runtimes.outputs.go-mod == '' && 'stable' || '' }}
+          cache: false
+
+      # Credentials and per-preview resources.
+      - id: expiry
+        if: matrix.d.neon && matrix.d.neon-expires-in-days != ''
+        env:
+          DAYS: ${{ matrix.d.neon-expires-in-days }}
+        run: echo "at=$(date -u -d "+$DAYS days" +%Y-%m-%dT%H:%M:%SZ)" >>"$GITHUB_OUTPUT"
+      - id: neon
+        if: matrix.d.neon
+        uses: neondatabase/create-branch-action@fb620d43d4c565abaf088b848a4e28e5c4ea4d9c # 6.3.1
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          branch_name: preview/pr-${{ github.event.pull_request.number }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+          role: ${{ matrix.d.neon-role }}
+          database: ${{ matrix.d.neon-database }}
+          expires_at: ${{ steps.expiry.outputs.at }}
+      - if: matrix.d.aws
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          # The deployment's aws-role names the variable (or secret) holding the role ARN.
+          role-to-assume: ${{ vars[matrix.d.aws-role] || secrets[matrix.d.aws-role] }} # zizmor: ignore[overprovisioned-secrets] one named secret
+          aws-region: ${{ matrix.d.aws-region || vars.AWS_REGION || secrets.AWS_REGION || 'us-east-1' }}
+          role-session-name: gh-${{ github.run_id }}
+
+      - name: Build
+        working-directory: ${{ matrix.d.path }}
+        env:
+          DEPLOYMENT: ${{ toJSON(matrix.d) }}
+          RUN: ${{ steps.setup.outputs.run }}
+          NEON_URL: ${{ steps.neon.outputs.db_url }}
+          NEON_URL_POOLED: ${{ steps.neon.outputs.db_url_pooled }}
+          NEON_HOST: ${{ steps.neon.outputs.db_host }}
+          NEON_HOST_POOLED: ${{ steps.neon.outputs.db_host_pooled }}
+        run: '"$TOOLKIT/scripts/deploy/build.sh"'
+
+      - id: deploy
+        name: Deploy (${{ matrix.d.target }})
+        if: matrix.d.target != 'github-pages'
+        working-directory: ${{ matrix.d.path }}
+        env:
+          DEPLOYMENT: ${{ toJSON(matrix.d) }}
+          TARGET: ${{ matrix.d.target }}
+          STAGE: ${{ matrix.d.stage }}
+          ENVIRONMENT: ${{ matrix.d.environment }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN: ${{ steps.setup.outputs.run }}
+          EXEC: ${{ steps.setup.outputs.exec }}
+          NEON_URL: ${{ steps.neon.outputs.db_url }}
+          NEON_URL_POOLED: ${{ steps.neon.outputs.db_url_pooled }}
+          NEON_HOST: ${{ steps.neon.outputs.db_host }}
+          NEON_HOST_POOLED: ${{ steps.neon.outputs.db_host_pooled }}
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: '"$TOOLKIT/scripts/deploy/$TARGET.sh"'
+      - if: matrix.d.target == 'github-pages'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ matrix.d.path }}/${{ matrix.d.output-dir }}
+      - id: pages
+        if: matrix.d.target == 'github-pages'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+      - name: Post-deploy
+        if: matrix.d.post-deploy != ''
+        working-directory: ${{ matrix.d.path }}
+        env:
+          DEPLOYMENT: ${{ toJSON(matrix.d) }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.url || steps.pages.outputs.page_url }}
+          STACK_OUTPUTS: ${{ steps.deploy.outputs.outputs || '{}' }}
+          NEON_URL: ${{ steps.neon.outputs.db_url }}
+          NEON_URL_POOLED: ${{ steps.neon.outputs.db_url_pooled }}
+          NEON_HOST: ${{ steps.neon.outputs.db_host }}
+          NEON_HOST_POOLED: ${{ steps.neon.outputs.db_host_pooled }}
+        run: '"$TOOLKIT/scripts/deploy/post-deploy.sh"'
+      - name: Comment the preview URL
+        if: matrix.d.stage == 'preview' && steps.deploy.outputs.url != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          MARKER: preview-${{ matrix.d.name }}
+          BODY: >-
+            **Preview (${{ matrix.d.name }}):** ${{ steps.deploy.outputs.url }} at
+            ${{ github.event.pull_request.head.sha }}${{ matrix.d.neon && ', with its own Neon database branch' || '' }}.
+            ${{ !matrix.d.per-pr-preview && 'This preview has one slot, so it shows the most recently pushed pull request.' || '' }}
+        run: '"$TOOLKIT/scripts/pr-comment.sh"'
+
+  cleanup:
+    name: Clean up ${{ matrix.d.name }}
+    if: inputs.cleanup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        d: ${{ fromJSON(inputs.deployments) }}
+    permissions: {}
+    environment: ${{ matrix.d.environment }}
+    steps:
+      - if: matrix.d.neon
+        continue-on-error: true # the branch may already have expired
+        uses: neondatabase/delete-branch-action@4468d825d5a88ef4012f1705a82f02ec3072f776 # v3.2.1
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          branch: preview/pr-${{ github.event.pull_request.number }}
+          api_key: ${{ secrets.NEON_API_KEY }}

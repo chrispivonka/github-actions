@@ -1,0 +1,18 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  GitHub Actions OIDC identity provider. Deploy once per AWS account; every deploy role
+  (github-deploy-role.yml) trusts it, so no AWS access keys are stored in GitHub.
+  aws cloudformation deploy --stack-name github-oidc-provider --template-file github-oidc-provider.yml
+
+Resources:
+  Provider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+Outputs:
+  ProviderArn:
+    Value: !Ref Provider
+    Export:
+      Name: github-oidc-provider-arn

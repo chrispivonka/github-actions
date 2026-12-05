@@ -1,0 +1,4 @@
+services:
+  greet:
+    build: .
+    command: ["compose"]

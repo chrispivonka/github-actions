@@ -1,0 +1,36 @@
+# This repository's own pipeline: templates/pipeline.yml, calling pipeline.yml by path so a
+# pull request runs the workflows exactly as changed. CI also runs every stack against
+# tests/fixtures plus scripts/tests/run.sh, and each release moves the major tag (v1).
+name: Pipeline
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Release tag (or commit) to deploy to production
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: pipeline-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pipeline:
+    uses: ./.github/workflows/pipeline.yml
+    permissions:
+      contents: write # release tags and notes
+      pull-requests: write # preview links
+      id-token: write # AWS without stored keys, GitHub Pages, release provenance
+      pages: write # GitHub Pages
+      attestations: write # release provenance
+    secrets: inherit # zizmor: ignore[secrets-inherit] the only way GitHub Environment secrets reach a reusable workflow
+    with:
+      custom-checks: scripts/tests/run.sh
+      major-tag: true

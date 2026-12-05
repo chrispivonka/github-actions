@@ -1,0 +1,7 @@
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      # GitHub exposes job.workflow_sha and job.workflow_repository inside reusable workflows
+      # (verified on a live run), but actionlint 1.7.12 doesn't know them yet. Drop this once
+      # actionlint learns them.
+      - 'property "workflow_(sha|repository)" is not defined in object type'

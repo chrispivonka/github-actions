@@ -1,0 +1,11 @@
+{
+  "name": "fixture-node-npm",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "lint": "node --check src/greet.js",
+    "test": "node --test",
+    "build": "mkdir -p dist && cp src/greet.js dist/"
+  }
+}

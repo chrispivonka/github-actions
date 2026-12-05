@@ -1,0 +1,224 @@
+# Pipeline: the one workflow every repository calls. The stages are the same everywhere; what
+# runs inside each stage depends on what the repository contains (CI detects it) and what it
+# declares (`deploy`, `release-*`).
+#
+#   pull request   plan → CI → preview deploys (each PR its own URL where the host allows)
+#   PR closed      plan → preview clean-up
+#   push to main   plan → CI → release (if something release-worthy merged) → release
+#                  assets → production deploys
+#   manual run     plan → production deploys of the `ref` input (rollback)
+#
+# The required check is "pipeline / ci / CI passed" (the caller's job is named `pipeline`).
+# Caller: the permissions and `secrets: inherit` in templates/pipeline.yml.
+name: Pipeline
+
+on:
+  workflow_call:
+    inputs:
+      # ── CI: passed through to ci.yml ───────────────────────────────────────────────────
+      exclude:
+        description: Newline- or space-separated globs of paths that detection should ignore (e.g. "examples/* legacy/*").
+        type: string
+        default: ""
+      node-checks:
+        description: package.json scripts to run, in order, when a project defines them.
+        type: string
+        default: format:check lint typecheck check test build
+      e2e:
+        description: Run the `test:e2e` script (Playwright) after the build, with browsers installed.
+        type: boolean
+        default: false
+      e2e-browsers:
+        description: Playwright browsers to install, or "all" for chromium, firefox and webkit.
+        type: string
+        default: chromium
+      site-project:
+        description: Node project directory whose build output Lighthouse and the link check use.
+        type: string
+        default: .
+      site-dir:
+        description: Build output directory inside site-project.
+        type: string
+        default: dist
+      lighthouse:
+        description: Run Lighthouse CI on the built site, using the repo's lighthouserc file for budgets.
+        type: boolean
+        default: false
+      link-check:
+        description: Check that every internal link in the built site resolves (lychee, offline).
+        type: boolean
+        default: false
+      docker-build:
+        description: Build each detected Dockerfile (after linting it). Images are never pushed.
+        type: boolean
+        default: true
+      custom-checks:
+        description: Extra shell commands run from the repo root after the toolchains are set up and dependencies installed.
+        type: string
+        default: ""
+      vulnerability-threshold:
+        description: CVSS score at or above which a newly introduced dependency vulnerability fails a PR.
+        type: string
+        default: "7.0"
+      # ── Release ────────────────────────────────────────────────────────────────────────
+      release:
+        description: Create a release (SemVer tag and GitHub Release) when release-worthy commits merge, and deploy it. With false, every merge to main that passes CI deploys instead.
+        type: boolean
+        default: true
+      release-components:
+        description: 'YAML list of {name, path} for repositories that release parts separately; tags become <name>-vX.Y.Z and only commits under each path count (path can list several git pathspecs, e.g. ". :!db").'
+        type: string
+        default: ""
+      release-assets:
+        description: Shell command that builds the release-files (sees RELEASE_TAG and RELEASE_VERSION). Not needed for files already in the repository.
+        type: string
+        default: ""
+      release-files:
+        description: Newline- or space-separated globs of files to attach to each release. Releases stay drafts until the files are attached.
+        type: string
+        default: ""
+      major-tag:
+        description: Also point the major tag (v1) at each new release, for repositories that publish GitHub Actions.
+        type: boolean
+        default: false
+      initial-version:
+        description: Version of the first release.
+        type: string
+        default: 1.0.0
+      # ── Deploy ─────────────────────────────────────────────────────────────────────────
+      deploy:
+        description: YAML list of deployments, each `target:` plus that target's options (see "Deployment targets").
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      preview: ${{ steps.plan.outputs.preview }}
+      production: ${{ steps.plan.outputs.production }}
+      cleanup: ${{ steps.plan.outputs.cleanup }}
+      components: ${{ steps.plan.outputs.components }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - id: plan
+        shell: bash
+        env:
+          DEPLOY: ${{ inputs.deploy }}
+          COMPONENTS: ${{ inputs.release-components }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: .git/gha-toolkit/scripts/plan.sh
+
+  ci:
+    needs: plan
+    if: github.event_name != 'workflow_dispatch' && github.event.action != 'closed'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+    with:
+      exclude: ${{ inputs.exclude }}
+      node-checks: ${{ inputs.node-checks }}
+      e2e: ${{ inputs.e2e }}
+      e2e-browsers: ${{ inputs.e2e-browsers }}
+      site-project: ${{ inputs.site-project }}
+      site-dir: ${{ inputs.site-dir }}
+      lighthouse: ${{ inputs.lighthouse }}
+      link-check: ${{ inputs.link-check }}
+      docker-build: ${{ inputs.docker-build }}
+      custom-checks: ${{ inputs.custom-checks }}
+      vulnerability-threshold: ${{ inputs.vulnerability-threshold }}
+
+  release:
+    needs: [plan, ci]
+    if: inputs.release && github.event_name == 'push'
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write
+    with:
+      components: ${{ needs.plan.outputs.components }}
+      draft: ${{ inputs.release-files != '' }}
+      initial-version: ${{ inputs.initial-version }}
+      major-tag: ${{ inputs.major-tag }}
+
+  assets:
+    needs: release
+    if: inputs.release-files != '' && needs.release.outputs.created == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJSON(needs.release.outputs.releases) }}
+    uses: ./.github/workflows/publish-release-assets.yml
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      tag: ${{ matrix.release.tag }}
+      ref: ${{ needs.release.outputs.sha }}
+      command: ${{ inputs.release-assets }}
+      files: ${{ inputs.release-files }}
+      latest: ${{ matrix.release.component == '' }}
+
+  preview:
+    needs: [plan, ci]
+    if: >-
+      github.event_name == 'pull_request' && github.event.action != 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]' && needs.plan.outputs.preview != '[]'
+    uses: ./.github/workflows/deploy.yml
+    permissions:
+      contents: read
+      id-token: write
+      pages: write
+      pull-requests: write
+    with:
+      deployments: ${{ needs.plan.outputs.preview }}
+    secrets: inherit # zizmor: ignore[secrets-inherit] the only way GitHub Environment secrets reach a reusable workflow
+
+  production:
+    needs: [plan, ci, release, assets]
+    if: >-
+      ${{ !cancelled() && !failure() && needs.plan.outputs.production != '[]'
+      && (needs.release.outputs.created == 'true' || github.event_name == 'workflow_dispatch'
+      || (!inputs.release && github.event_name == 'push')) }}
+    uses: ./.github/workflows/deploy.yml
+    permissions:
+      contents: read
+      id-token: write
+      pages: write
+      pull-requests: write
+    with:
+      deployments: ${{ needs.plan.outputs.production }}
+      ref: ${{ github.event.inputs.ref || needs.release.outputs.sha }}
+    secrets: inherit # zizmor: ignore[secrets-inherit] the only way GitHub Environment secrets reach a reusable workflow
+
+  cleanup:
+    needs: plan
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]' && needs.plan.outputs.cleanup != '[]'
+    uses: ./.github/workflows/deploy.yml
+    # GitHub checks every job in deploy.yml against this grant, including the skipped deploy job.
+    permissions:
+      contents: read
+      id-token: write
+      pages: write
+      pull-requests: write
+    with:
+      deployments: ${{ needs.plan.outputs.cleanup }}
+      cleanup: true
+    secrets: inherit # zizmor: ignore[secrets-inherit] the only way GitHub Environment secrets reach a reusable workflow

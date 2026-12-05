@@ -1,0 +1,131 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  IAM role that one repository's GitHub Environment assumes through OIDC to deploy. Only
+  workflow jobs running in that environment (whose branch rules allow only the default
+  branch for production) can assume it. Put the RoleArn output in the environment's
+  AWS_ROLE_ARN variable.
+  aws cloudformation deploy --stack-name gh-<repo>-<environment> --template-file github-deploy-role.yml
+    --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Repository=<repo> Environment=<environment> Profile=<profile> ...
+
+Parameters:
+  Owner:
+    Type: String
+    Default: chrispivonka
+  Repository:
+    Type: String
+    Description: Repository name (without the owner).
+  Environment:
+    Type: String
+    Default: production
+    Description: GitHub Environment allowed to assume the role.
+  Profile:
+    Type: String
+    AllowedValues: [static-site, sam, custom]
+    Description: >-
+      static-site — upload to one bucket, invalidate one distribution, deploy stacks named
+      StackPrefix*; sam — PowerUserAccess plus IAM roles named StackPrefix* (what SAM
+      creates for functions); custom — only the policies in ManagedPolicyArns.
+  StackPrefix:
+    Type: String
+    Description: Prefix of the CloudFormation stacks (and SAM-created IAM roles) this repository owns, e.g. "santaclaus-events-".
+  BucketName:
+    Type: String
+    Default: ""
+    Description: static-site — the site bucket ("" when the stack creates it and its name starts with StackPrefix).
+  ManagedPolicyArns:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: Extra managed policies to attach (any profile).
+
+Conditions:
+  StaticSite: !Equals [!Ref Profile, static-site]
+  Sam: !Equals [!Ref Profile, sam]
+  HasBucket: !Not [!Equals [!Ref BucketName, ""]]
+  HasManagedPolicies: !Not [!Equals [!Join ["", !Ref ManagedPolicyArns], ""]]
+
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub gh-${Repository}-${Environment}
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${Owner}/${Repository}:environment:${Environment}
+      ManagedPolicyArns: !If
+        - Sam
+        - !If
+          - HasManagedPolicies
+          - !Split [",", !Sub ["arn:${AWS::Partition}:iam::aws:policy/PowerUserAccess,${Extra}", { Extra: !Join [",", !Ref ManagedPolicyArns] }]]
+          - [!Sub "arn:${AWS::Partition}:iam::aws:policy/PowerUserAccess"]
+        - !If [HasManagedPolicies, !Ref ManagedPolicyArns, !Ref AWS::NoValue]
+      Policies:
+        - !If
+          - StaticSite
+          - PolicyName: static-site
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Sid: Stacks
+                  Effect: Allow
+                  Action: [cloudformation:*]
+                  Resource: !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/${StackPrefix}*
+                - Sid: ChangeSets
+                  Effect: Allow
+                  Action: [cloudformation:CreateChangeSet, cloudformation:DescribeChangeSet, cloudformation:ExecuteChangeSet, cloudformation:ValidateTemplate]
+                  Resource: "*"
+                - Sid: Bucket
+                  Effect: Allow
+                  Action: [s3:ListBucket, s3:GetObject, s3:PutObject, s3:DeleteObject, s3:GetBucketLocation]
+                  Resource:
+                    - !If [HasBucket, !Sub "arn:${AWS::Partition}:s3:::${BucketName}", !Sub "arn:${AWS::Partition}:s3:::${StackPrefix}*"]
+                    - !If [HasBucket, !Sub "arn:${AWS::Partition}:s3:::${BucketName}/*", !Sub "arn:${AWS::Partition}:s3:::${StackPrefix}*/*"]
+                - Sid: StackManagedResources
+                  Effect: Allow
+                  Action: [s3:*, cloudfront:*, route53:ChangeResourceRecordSets, route53:GetChange, route53:ListHostedZones, route53:ListResourceRecordSets, acm:DescribeCertificate, acm:ListCertificates]
+                  Resource: "*"
+                  Condition:
+                    ForAnyValue:StringEquals:
+                      aws:CalledVia: [cloudformation.amazonaws.com]
+                - Sid: Invalidate
+                  Effect: Allow
+                  Action: [cloudfront:CreateInvalidation, cloudfront:GetInvalidation]
+                  Resource: "*"
+          - !Ref AWS::NoValue
+        - !If
+          - Sam
+          - PolicyName: sam-iam-roles
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Sid: FunctionRoles
+                  Effect: Allow
+                  Action:
+                    - iam:CreateRole
+                    - iam:DeleteRole
+                    - iam:GetRole
+                    - iam:UpdateRole
+                    - iam:TagRole
+                    - iam:UntagRole
+                    - iam:PassRole
+                    - iam:AttachRolePolicy
+                    - iam:DetachRolePolicy
+                    - iam:PutRolePolicy
+                    - iam:DeleteRolePolicy
+                    - iam:GetRolePolicy
+                    - iam:UpdateAssumeRolePolicy
+                  Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${StackPrefix}*
+          - !Ref AWS::NoValue
+
+Outputs:
+  RoleArn:
+    Description: Put this in the GitHub Environment's AWS_ROLE_ARN variable.
+    Value: !GetAtt Role.Arn

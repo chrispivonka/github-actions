@@ -1,0 +1,19 @@
+# Merges the owner's own pull requests, Dependabot patch/minor updates and automation PRs as
+# soon as the pipeline passes. Everyone else's pull requests wait for the owner's approval.
+# Needs the `automation` environment (bootstrap/bootstrap-repo.sh sets it up).
+name: Merge when green
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] runs the default branch's definition and never checks out PR code
+    workflows: [Pipeline]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    uses: chrispivonka/github-actions/.github/workflows/auto-merge.yml@v1
+    permissions:
+      contents: read
+      pull-requests: read
+    secrets: inherit # zizmor: ignore[secrets-inherit] needs the automation environment's app key

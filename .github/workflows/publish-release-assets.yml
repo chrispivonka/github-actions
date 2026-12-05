@@ -1,0 +1,118 @@
+# Publish release assets: builds files, attaches them with a SHA256SUMS file (and build
+# provenance attestations on public repositories), then publishes the draft release.
+# Called by pipeline.yml once per new release when `release-assets` is set.
+#
+# The build sees RELEASE_TAG and RELEASE_VERSION, so version strings come from the tag
+# rather than from a file someone has to bump.
+
+name: Publish release assets
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The draft release's tag (release.yml's `tag` output).
+        type: string
+        required: true
+      ref:
+        description: Commit to build (release.yml's `sha` output). Defaults to the triggering commit.
+        type: string
+        default: ""
+      working-directory:
+        description: Directory to build in.
+        type: string
+        default: .
+      command:
+        description: Shell command that produces the files, e.g. "npm run build:release"; empty when they're already in the repository.
+        type: string
+        default: ""
+      files:
+        description: Newline- or space-separated globs (relative to working-directory) of files to attach.
+        type: string
+        required: true
+      attest:
+        description: Create build provenance attestations (public repositories only; skipped automatically on private ones).
+        type: boolean
+        default: true
+      latest:
+        description: Mark the release as the repository's latest once published.
+        type: boolean
+        default: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOLKIT: ${{ github.workspace }}/.git/gha-toolkit
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.tag }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts
+      - if: inputs.command != ''
+        uses: ./.git/gha-toolkit/actions/setup-project
+        with:
+          directory: ${{ inputs.working-directory }}
+      - name: Build
+        if: inputs.command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          COMMAND: ${{ inputs.command }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          export RELEASE_VERSION="${RELEASE_TAG##*v}"
+          bash -euo pipefail -c "$COMMAND"
+      - id: files
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          PATTERNS: ${{ inputs.files }}
+        run: |
+          shopt -s nullglob globstar
+          files=()
+          for pattern in $PATTERNS; do
+            # shellcheck disable=SC2206  # the pattern is meant to glob
+            matches=($pattern)
+            if ((${#matches[@]} == 0)); then echo "::error::No files match $pattern"; exit 1; fi
+            files+=("${matches[@]}")
+          done
+          dir="$RUNNER_TEMP/release-assets"
+          mkdir -p "$dir"
+          for f in "${files[@]}"; do cp "$f" "$dir/"; done
+          (cd "$dir" && sha256sum -- * >SHA256SUMS && cat SHA256SUMS)
+          echo "dir=$dir" >>"$GITHUB_OUTPUT"
+      - if: inputs.attest && github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ steps.files.outputs.dir }}/SHA256SUMS
+      - name: Attach files and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          DIR: ${{ steps.files.outputs.dir }}
+          LATEST: ${{ inputs.latest }}
+        run: |
+          gh release upload "$TAG" "$DIR"/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$TAG" --draft=false --latest="$LATEST" --repo "$GITHUB_REPOSITORY"
+          echo "::notice::Published $TAG with $(($(find "$DIR" -type f | wc -l))) files."
