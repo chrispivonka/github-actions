@@ -91,7 +91,7 @@ Previews: off by default (`preview: true` deploys pull requests to the shared `p
 | Option | Default | Description |
 |---|---|---|
 | `aws-role` | `AWS_ROLE_ARN` | Name of the environment variable (or secret) that holds the IAM role ARN to assume. |
-| `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable, else us-east-1. |
+| `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable (or secret), else us-east-1. |
 | `build` | `build` | package.json script that builds the site, run if the project defines it; empty for none. |
 | `build-command` | `""` | Shell command that builds the site instead (e.g. `hugo --minify`). |
 | `output-dir` | `dist` | Build output directory, relative to `path`. |
@@ -116,7 +116,7 @@ Previews: off by default (`preview: true` deploys pull requests to the shared `p
 | Option | Default | Description |
 |---|---|---|
 | `aws-role` | `AWS_ROLE_ARN` | Name of the environment variable (or secret) that holds the IAM role ARN to assume. |
-| `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable, else us-east-1. |
+| `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable (or secret), else us-east-1. |
 | `template` | `template.yaml` | Template file, relative to `path`. |
 | `stack-name` | `""` | Stack name. Defaults to samconfig.toml's, else <repository>-<name>-<environment> (<repository>-<environment> for an unnamed deployment at the repository root). |
 | `config-env` | `""` | samconfig.toml environment section to use. |
@@ -166,7 +166,7 @@ Previews: off by default (`preview: true` deploys pull requests to the shared `p
 | `install` | `true` | Install the project's dependencies first. |
 | `aws` | `false` | Assume an IAM role through OIDC (see aws-role) before running the command. |
 | `aws-role` | `AWS_ROLE_ARN` | Name of the environment variable (or secret) that holds the IAM role ARN to assume. |
-| `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable, else us-east-1. |
+| `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable (or secret), else us-east-1. |
 
 ### vercel
 

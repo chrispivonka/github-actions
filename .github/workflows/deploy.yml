@@ -133,7 +133,7 @@ jobs:
         with:
           # The deployment's aws-role names the variable (or secret) holding the role ARN.
           role-to-assume: ${{ vars[matrix.d.aws-role] || secrets[matrix.d.aws-role] }} # zizmor: ignore[overprovisioned-secrets] one named secret
-          aws-region: ${{ matrix.d.aws-region || vars.AWS_REGION || 'us-east-1' }}
+          aws-region: ${{ matrix.d.aws-region || vars.AWS_REGION || secrets.AWS_REGION || 'us-east-1' }}
           role-session-name: gh-${{ github.run_id }}
 
       - name: Build
