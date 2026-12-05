@@ -43,7 +43,7 @@ building blocks of `pipeline.yml` and may change within a major version.
 | `custom-checks` | string | `""` | Extra shell commands run from the repo root after the toolchains are set up and dependencies installed. |
 | `vulnerability-threshold` | string | `7.0` | CVSS score at or above which a newly introduced dependency vulnerability fails a PR. |
 | `release` | boolean | `true` | Create a release (SemVer tag and GitHub Release) when release-worthy commits merge, and deploy it. With false, every merge to main that passes CI deploys instead. |
-| `release-components` | string | `""` | YAML list of {name, path} for repositories that release parts separately; tags become <name>-vX.Y.Z and only commits under each path count. |
+| `release-components` | string | `""` | YAML list of {name, path} for repositories that release parts separately; tags become <name>-vX.Y.Z and only commits under each path count (path can list several git pathspecs, e.g. ". :!db"). |
 | `release-assets` | string | `""` | Shell command that builds the release-files (sees RELEASE_TAG and RELEASE_VERSION). Not needed for files already in the repository. |
 | `release-files` | string | `""` | Newline- or space-separated globs of files to attach to each release. Releases stay drafts until the files are attached. |
 | `major-tag` | boolean | `false` | Also point the major tag (v1) at each new release, for repositories that publish GitHub Actions. |

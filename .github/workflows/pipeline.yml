@@ -66,7 +66,7 @@ on:
         type: boolean
         default: true
       release-components:
-        description: 'YAML list of {name, path} for repositories that release parts separately; tags become <name>-vX.Y.Z and only commits under each path count.'
+        description: 'YAML list of {name, path} for repositories that release parts separately; tags become <name>-vX.Y.Z and only commits under each path count (path can list several git pathspecs, e.g. ". :!db").'
         type: string
         default: ""
       release-assets:

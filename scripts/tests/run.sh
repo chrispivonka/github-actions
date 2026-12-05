@@ -162,6 +162,10 @@ if grep -q "^gh api --method POST repos/o/r/git/refs -f ref=refs/tags/v1 -f sha=
   COMPONENTS='[{"name":"www","path":"www"},{"name":"db","path":"db"}]' "$scripts/release.sh" >/dev/null)
 expect "only changed components release" "$(released releases | jq -c 'map(.tag)')" '["www-v1.0.0"]'
 if grep -q -- "--draft --latest=false" "$GH_LOG"; then ok "component drafts aren't latest"; else bad "component drafts aren't latest"; fi
+: >"$rel_out" && : >"$GH_LOG" && mkdir -p "$repo/db" && touch "$repo/db/m.sql" && git -C "$repo" add -A && git -C "$repo" commit -qm "fix(db): z"
+(cd "$repo" && PATH="$bin:$PATH" GITHUB_OUTPUT=$rel_out GITHUB_REPOSITORY=o/r GITHUB_SHA=$sha \
+  COMPONENTS='[{"name":"app","path":". :!db"}]' "$scripts/release.sh" >/dev/null)
+expect "path exclusions" "$(released releases | jq -c 'map(.tag)')" '["app-v1.0.0"]'
 rm -rf "$repo" "$repo.log" "$bin" "$rel_out"; unset GH_LOG
 
 echo "deploy/build.sh"

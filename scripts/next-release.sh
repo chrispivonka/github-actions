@@ -12,7 +12,8 @@
 #
 # Environment:
 #   COMPONENT        optional component name for monorepos (tag prefix "<component>-v")
-#   PATH_FILTER      only count commits touching this path (default ".")
+#   PATH_FILTER      only count commits touching these space-separated git pathspecs, e.g.
+#                    "db" or ". :!db :!*.md" (default ".")
 #   INITIAL_VERSION  version of the first release (default 1.0.0)
 #   NOTES_FILE       where to write the release notes markdown
 #   REPO_URL         https://github.com/owner/repo, for the compare link
@@ -31,8 +32,9 @@ last_tag=${last:+$prefix$last}
 
 range=HEAD
 [[ -n $last_tag ]] && range="$last_tag..HEAD"
+# PATH_FILTER may hold several git pathspecs, including exclusions (". :!db").
 pathspec=()
-[[ $path != . ]] && pathspec=(-- "$path")
+if [[ $path != . ]]; then read -ra parts <<<"$path"; pathspec=(-- "${parts[@]}"); fi
 
 declare -a breaking=() features=() fixes=() perf=() refactors=() reverts=() deps=() other=()
 bump=none
