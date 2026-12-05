@@ -226,7 +226,7 @@ Previews: on by default, one per pull request.
 
 | Input | Type | Default | Description |
 |---|---|---|---|
-| `command` | string | **required** | Shell command to run from working-directory. |
+| `command` | string | **required** | Shell command to run from working-directory. GITHUB_TOKEN (read-only) is set. |
 | `working-directory` | string | `.` | Project directory. |
 | `environment` | string | `""` | GitHub Environment whose variables and secrets the task uses; empty for none. |
 | `secret-env` | string | `""` | Secret names exported to the command. |
