@@ -1,0 +1,36 @@
+# Variables and secrets for bootstrap/setup.sh to set. Copy to ~/.config/github-actions-setup/values
+# (setup.sh offers to), keep it private (chmod 600) and never commit it.
+#
+# Sections say where values go:
+#   [repo]                 that repository (repository level: both environments see it)
+#   [repo:production]      that repository's production environment (also :preview, :automation)
+#   [*] or [pivonka.*]     shared values: only set in repositories whose deployments need them
+#                          (worked out from pipeline.yml), in the environment that needs them
+#   [*:preview]            a shared value for the preview environment only
+# A section for one repository beats a shared one; later lines beat earlier ones.
+#
+# Lines are `var NAME=value` (variables: not secret, visible in logs) or `secret NAME=value`.
+# The value is everything after `=`, as is (no quotes needed). `@path` reads a file, for
+# multi-line secrets: secret GOOGLE_CREDENTIALS=@~/keys/clasp.json
+#
+# setup.sh only sets values that are missing, unless run with --reapply (for example after
+# rotating a token here). Empty values are skipped. Anything a deployment needs that this file
+# doesn't have, the interactive mode asks for.
+
+# Shared: set wherever a deployment needs them.
+[*]
+# var VERCEL_ORG_ID=team_xxxxxxxxxxxxxxxx
+# secret VERCEL_TOKEN=
+# var CLOUDFLARE_ACCOUNT_ID=
+# secret CLOUDFLARE_API_TOKEN=
+# var AWS_REGION=us-east-1
+
+# One repository.
+# [pivonka.photography]
+# var VERCEL_PROJECT_ID=prj_xxxxxxxxxxxxxxxx
+
+# One repository's environment.
+# [santaclaus.events:preview]
+# var AWS_ROLE_ARN=arn:aws:iam::123456789012:role/gh-santaclaus-events-preview
+# var S3_BUCKET=
+# var CLOUDFRONT_DISTRIBUTION_ID=

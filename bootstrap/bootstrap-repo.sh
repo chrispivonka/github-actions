@@ -9,15 +9,18 @@
 #   --app-key-file PATH    the App's private key (.pem); stored as a secret, never printed
 #   --required-check NAME  required status check (default "pipeline / ci / CI passed")
 #   --pages                set GitHub Pages to deploy from GitHub Actions
-#   --replace-rulesets     delete the repository's other branch and tag rulesets (older setups
-#                          that require checks the pipeline no longer produces), after saving
-#                          each one as JSON in --backup-dir
+#   --replace-rulesets     delete the repository's other branch and tag rulesets and the default
+#                          branch's classic branch protection (older setups that require checks
+#                          the pipeline no longer produces), after saving each as JSON in --backup-dir
 #   --backup-dir DIR       where --replace-rulesets saves them (default ./ruleset-backups)
 #   --dry-run              print what would change without changing anything
 #
 # What it does:
 #   settings     squash merges only (PR title + body as the commit), delete merged branches
 #   releases     immutable releases on
+#   actions      Actions on; workflows' GITHUB_TOKEN read-only unless a workflow asks for more,
+#                and unable to approve pull requests; first-time contributors' runs need approval
+#   labels       no-auto-merge (keeps merge-when-green away from a pull request)
 #   environments preview (any branch), production and automation (default branch only)
 #   app          AUTOMATION_APP_ID variable; AUTOMATION_APP_PRIVATE_KEY in the automation
 #                environment and in Dependabot's secrets (Dependabot-triggered runs only see those)
@@ -25,6 +28,9 @@
 #                release tags can't be moved or deleted
 #   security     Dependabot alerts and security updates; on public repositories also secret
 #                scanning with push protection and CodeQL default setup
+#
+# bootstrap/setup.sh runs this for every repository (and does the rest: default branch,
+# variables and secrets, the workflow files).
 #
 # Requires: gh (authenticated as the repository admin), jq.
 set -euo pipefail
@@ -68,6 +74,38 @@ run "squash-only merges using the PR title and body, delete merged branches" -- 
     -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY \
     -F delete_branch_on_merge=true -F allow_update_branch=true -F allow_auto_merge=true
 try "immutable releases" -- gh api --method PUT "repos/$repo/immutable-releases"
+
+step "GitHub Actions"
+run "Actions on, any action allowed (third-party ones are pinned by SHA)" -- \
+  gh api --method PUT "repos/$repo/actions/permissions" -F enabled=true -f allowed_actions=all
+# A read-only default token is right for workflows that declare their permissions (every
+# template does). An older workflow without a `permissions:` block may rely on write access,
+# so the default only changes once none is left.
+undeclared=()
+while IFS= read -r wf; do
+  [[ -n $wf ]] || continue
+  gh api "repos/$repo/contents/.github/workflows/$wf?ref=$default_branch" --jq .content | base64 -d |
+    grep -qE '^permissions:' || undeclared+=("$wf")
+done < <(gh api "repos/$repo/contents/.github/workflows?ref=$default_branch" \
+  --jq '.[] | select(.type == "file" and (.name | test("\\.ya?ml$"))) | .name' 2>/dev/null || true)
+if ((${#undeclared[@]})); then
+  echo "  note: GITHUB_TOKEN default left as is: ${undeclared[*]} declare no permissions and may need write access"
+  try "workflows can't approve pull requests" -- \
+    gh api --method PUT "repos/$repo/actions/permissions/workflow" -F can_approve_pull_request_reviews=false \
+      -f default_workflow_permissions="$(gh api "repos/$repo/actions/permissions/workflow" --jq .default_workflow_permissions)"
+else
+  try "workflows' GITHUB_TOKEN read-only by default and can't approve pull requests" -- \
+    gh api --method PUT "repos/$repo/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
+fi
+if [[ $visibility == public ]]; then
+  try "first-time contributors' workflow runs wait for approval" -- \
+    gh api --method PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" -f approval_policy=first_time_contributors
+fi
+
+step "Labels"
+run "no-auto-merge (keeps merge-when-green away from a pull request)" -- \
+  gh label create no-auto-merge --repo "$repo" --force --color D93F0B \
+    --description "Merge when green won't merge this pull request"
 
 step "Environments"
 env_main_only() { # env_main_only NAME
@@ -130,6 +168,20 @@ while IFS=$'\t' read -r id name; do
   run "remove older ruleset \"$name\" (saved in $backup_dir)" -- backup "$id" "$name"
 done < <(gh api "repos/$repo/rulesets" --jq '.[] | select(.source_type == "Repository" and (.target == "branch" or .target == "tag")) | [.id, .name] | @tsv')
 
+# Classic branch protection on top of the rulesets usually requires checks that no longer run.
+if gh api "repos/$repo/branches/$default_branch/protection" >/dev/null 2>&1; then
+  if $replace; then
+    unprotect() {
+      mkdir -p "$backup_dir/${repo//\//_}" &&
+        gh api "repos/$repo/branches/$default_branch/protection" >"$backup_dir/${repo//\//_}/classic-branch-protection-$default_branch.json" &&
+        gh api --method DELETE "repos/$repo/branches/$default_branch/protection"
+    }
+    run "remove $default_branch's classic branch protection (saved in $backup_dir; the rulesets replace it)" -- unprotect
+  else
+    echo "  note: $default_branch also has classic branch protection; --replace-rulesets removes it"
+  fi
+fi
+
 step "Security"
 try "Dependabot alerts" -- gh api --method PUT "repos/$repo/vulnerability-alerts"
 try "Dependabot security updates" -- gh api --method PUT "repos/$repo/automated-security-fixes"
@@ -149,11 +201,12 @@ if $pages; then
   fi
 fi
 
-cat <<EOF
+if ! gh api "repos/$repo/contents/.github/workflows/pipeline.yml?ref=$default_branch" >/dev/null 2>&1; then
+  cat <<EOF
 
-Next steps for $repo:
+Next steps for $repo (bootstrap/setup.sh does these too):
   1. Copy templates/pipeline.yml to .github/workflows/pipeline.yml (set its "with:"), plus
      templates/merge-when-green.yml and templates/dependabot.yml.
   2. Put deploy settings on the environments (variables) and secrets (see docs/onboarding.md).
-  3. Make sure the automation app is installed on this repository.
 EOF
+fi

@@ -4,23 +4,39 @@ Every repository gets the same pipeline. What differs between them is only the `
 `pipeline.yml`: which deployments it has, and a few opt-ins. CI needs no configuration; it
 detects the repository's languages and tools.
 
+## The short way: `bootstrap/setup.sh`
+
+```sh
+bootstrap/setup.sh             # interactive (brew install gum); --dry-run to only look
+```
+
+Run it after creating a repository, or any time. It checks every repository and sets up what's
+missing, so most of the checklist below happens on its own:
+
+- **Default branch:** `main`, after a confirmation. It switches to an existing `main`, or
+  renames the default branch.
+- **Settings:** squash merges, Actions permissions, the `no-auto-merge` label, environments,
+  rulesets, security features, Pages, and the automation app (via `bootstrap-repo.sh`). Older
+  rulesets and classic branch protection are saved, then removed.
+- **Variables and secrets:** it works out what the repository's deployments need from its
+  `pipeline.yml`. Values come from `~/.config/github-actions-setup/values` (format in
+  `bootstrap/values.example`), or it asks for them.
+- **Workflow files:** a pull request adds `pipeline.yml` (CI and releases),
+  `merge-when-green.yml` and a `dependabot.yml` for the ecosystems it finds. Merge it, then add
+  a `with:` block when the repository deploys.
+
+It remembers the app ID, key path and values file in `~/.config/github-actions-setup/config`.
+`--yes` applies everything without asking. `gh` needs the `workflow` scope
+(`gh auth refresh -s workflow`).
+
 ## Checklist
 
-1. **Bootstrap the repository settings** (idempotent; `--dry-run` shows what would change):
+1. **Bootstrap the repository settings** (idempotent; `--dry-run` shows what would change).
+   `setup.sh` runs this for every repository that needs it:
 
    ```sh
    bootstrap/bootstrap-repo.sh chrispivonka/<repo> --app-id <id> --app-key-file <key.pem> [--pages]
    ```
-
-   The automation app (auto-merge, task pull requests) can be connected to every repository at
-   once, and re-run whenever repositories are added:
-
-   ```sh
-   bootstrap/setup-app.sh --app-id <id> --app-key-file <key.pem>   # --dry-run to preview
-   ```
-
-   It checks the app's permissions and which repositories its installation reaches, then runs
-   the bootstrap with the app on each one.
 
 2. **Copy the workflow files**, unchanged apart from `with:`:
    - `templates/pipeline.yml` into `.github/workflows/pipeline.yml`, with the repository's
