@@ -134,6 +134,10 @@ runs:
           done
           if grep -qs '^\[project\]' pyproject.toml; then uv pip install --quiet -e .; fi
         fi
+        # Activate the environment for later steps, so plain `python`, `pytest` and console
+        # scripts (custom checks, tasks, builds) see the installed dependencies.
+        echo "VIRTUAL_ENV=$PWD/.venv" >>"$GITHUB_ENV"
+        echo "$PWD/.venv/bin" >>"$GITHUB_PATH"
 
     - if: inputs.install == 'true' && steps.info.outputs.go == 'true'
       shell: bash
