@@ -18,6 +18,7 @@
 #   REPO             owner/name
 #   ALLOW_DEPENDABOT "true" to merge Dependabot patch/minor updates
 #   SKIP_LABEL       label that opts a pull request out (default no-auto-merge)
+#   APP_ID           check mode: the automation app's ID; without one nothing is merged
 #   PR, SHA, TITLE   merge mode: values from check mode's outputs
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -82,6 +83,7 @@ else
   skip "#$pr is by $author_login; it needs the owner's approval"
 fi
 
+[[ -n ${APP_ID:-} ]] || skip "#$pr is eligible ($kind), but this repository has no automation app (AUTOMATION_APP_ID); merge it by hand"
 notice "#$pr is eligible for auto-merge ($kind)."
 set_output eligible true
 set_output pr "$pr"

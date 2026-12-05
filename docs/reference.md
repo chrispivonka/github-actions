@@ -186,7 +186,8 @@ Previews: on by default, one per pull request.
 > CI rule still applies), and because it isn't the default workflow token, the resulting
 > push to main triggers the release and deploy.
 >
-> Environment `automation`: variable AUTOMATION_APP_ID, secret AUTOMATION_APP_PRIVATE_KEY.
+> Variable AUTOMATION_APP_ID; secret AUTOMATION_APP_PRIVATE_KEY in the `automation` environment.
+> Without the app, eligible pull requests are reported but left for a manual merge.
 > Label a pull request `no-auto-merge` to keep it open.
 >
 > Caller: permissions contents: read, pull-requests: read; secrets: inherit
