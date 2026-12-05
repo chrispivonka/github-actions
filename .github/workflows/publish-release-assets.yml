@@ -23,9 +23,9 @@ on:
         type: string
         default: .
       command:
-        description: Shell command that produces the files, e.g. "npm run build:release".
+        description: Shell command that produces the files, e.g. "npm run build:release"; empty when they're already in the repository.
         type: string
-        required: true
+        default: ""
       files:
         description: Newline- or space-separated globs (relative to working-directory) of files to attach.
         type: string
@@ -71,10 +71,12 @@ jobs:
           sparse-checkout: |
             actions
             scripts
-      - uses: ./.git/gha-toolkit/actions/setup-project
+      - if: inputs.command != ''
+        uses: ./.git/gha-toolkit/actions/setup-project
         with:
           directory: ${{ inputs.working-directory }}
       - name: Build
+        if: inputs.command != ''
         working-directory: ${{ inputs.working-directory }}
         env:
           COMMAND: ${{ inputs.command }}

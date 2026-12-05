@@ -65,7 +65,11 @@ expect "PR touching one project" "$(value node | jq -c '[.[].dir]')" '["web"]'
 echo "x" >"$mono/README.md" && git -C "$mono" add -A && git -C "$mono" commit -qm "shared"
 : >"$out"; (cd "$mono" && GITHUB_OUTPUT=$out BASE_SHA=$base "$scripts/detect.sh" >/dev/null 2>&1)
 expect "PR touching a shared file" "$(value node | jq -c '[.[].dir]')" '["api","web"]'
-rm -rf "$mono" "$out"
+py=$(mktemp -d)
+git -C "$py" init -q && mkdir -p "$py/svc" && echo requests >"$py/svc/requirements.txt" && touch "$py/svc/pyproject.toml" && git -C "$py" add -A
+: >"$out"; (cd "$py" && GITHUB_OUTPUT=$out "$scripts/detect.sh" >/dev/null 2>&1)
+expect "requirements.txt projects, once" "$(value python | jq -c '[.[].dir]')" '["svc"]'
+rm -rf "$mono" "$py" "$out"
 
 echo "project-info.sh"
 info() { (cd "$root" && out=$(mktemp) && GITHUB_OUTPUT=$out "$scripts/project-info.sh" "$1" >/dev/null 2>&1 && awk -v k="$2" '$0 ~ "^"k"<<" { getline; print; exit }' "$out"); }

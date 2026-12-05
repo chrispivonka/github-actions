@@ -70,11 +70,11 @@ on:
         type: string
         default: ""
       release-assets:
-        description: Shell command that builds files to attach to each release (sees RELEASE_TAG and RELEASE_VERSION). Releases stay drafts until the files are attached.
+        description: Shell command that builds the release-files (sees RELEASE_TAG and RELEASE_VERSION). Not needed for files already in the repository.
         type: string
         default: ""
       release-files:
-        description: Newline- or space-separated globs of the files release-assets produces.
+        description: Newline- or space-separated globs of files to attach to each release. Releases stay drafts until the files are attached.
         type: string
         default: ""
       major-tag:
@@ -149,13 +149,13 @@ jobs:
       contents: write
     with:
       components: ${{ needs.plan.outputs.components }}
-      draft: ${{ inputs.release-assets != '' }}
+      draft: ${{ inputs.release-files != '' }}
       initial-version: ${{ inputs.initial-version }}
       major-tag: ${{ inputs.major-tag }}
 
   assets:
     needs: release
-    if: inputs.release-assets != '' && needs.release.outputs.created == 'true'
+    if: inputs.release-files != '' && needs.release.outputs.created == 'true'
     strategy:
       fail-fast: false
       matrix:

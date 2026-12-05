@@ -44,7 +44,7 @@ for f in "${files[@]}"; do
       for lock in package-lock.json npm-shrinkwrap.json bun.lock bun.lockb pnpm-lock.yaml yarn.lock; do
         if has "$d/$lock"; then node_dirs+=("$d"); break; fi
       done ;;
-    pyproject.toml) python_dirs+=("$(dir_of "$f")") ;;
+    pyproject.toml | requirements.txt) python_dirs+=("$(dir_of "$f")") ;;
     go.mod) go_dirs+=("$(dir_of "$f")") ;;
     Dockerfile | Dockerfile.* | *.Dockerfile | *.dockerfile)
       [[ $f == .devcontainer/* || $f == */.devcontainer/* ]] || dockerfiles+=("$f") ;;

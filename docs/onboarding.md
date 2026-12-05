@@ -51,7 +51,7 @@ All of it is optional; a repository that only needs CI and releases has no `with
 | Input | For |
 |---|---|
 | `deploy` | Where the repository deploys: a YAML list, one entry per deployment, each a `target` (`aws-s3-site`, `aws-sam`, `cloudflare-workers`, `vercel`, `github-pages`, `script`) plus that target's options. Deployments run in parallel. |
-| `release-assets`, `release-files` | Files built and attached to every release (packages, scripts, PDFs). |
+| `release-files`, `release-assets` | Files attached to every release (packages, scripts, PDFs), and the command that builds them if they aren't in the repository. |
 | `release-components` | Repositories that version parts separately (`www-v1.2.0`, `db-v0.3.0`). |
 | `release: false` | Repositories that should never create releases. |
 | `major-tag` | Repositories that publish GitHub Actions (moves `v1` to each release). |

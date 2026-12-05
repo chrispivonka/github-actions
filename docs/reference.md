@@ -44,8 +44,8 @@ building blocks of `pipeline.yml` and may change within a major version.
 | `vulnerability-threshold` | string | `7.0` | CVSS score at or above which a newly introduced dependency vulnerability fails a PR. |
 | `release` | boolean | `true` | Create a release (SemVer tag and GitHub Release) when release-worthy commits merge, and deploy it. With false, every merge to main that passes CI deploys instead. |
 | `release-components` | string | `""` | YAML list of {name, path} for repositories that release parts separately; tags become <name>-vX.Y.Z and only commits under each path count. |
-| `release-assets` | string | `""` | Shell command that builds files to attach to each release (sees RELEASE_TAG and RELEASE_VERSION). Releases stay drafts until the files are attached. |
-| `release-files` | string | `""` | Newline- or space-separated globs of the files release-assets produces. |
+| `release-assets` | string | `""` | Shell command that builds the release-files (sees RELEASE_TAG and RELEASE_VERSION). Not needed for files already in the repository. |
+| `release-files` | string | `""` | Newline- or space-separated globs of files to attach to each release. Releases stay drafts until the files are attached. |
 | `major-tag` | boolean | `false` | Also point the major tag (v1) at each new release, for repositories that publish GitHub Actions. |
 | `initial-version` | string | `1.0.0` | Version of the first release. |
 | `deploy` | string | `""` | YAML list of deployments, each `target:` plus that target's options (see "Deployment targets"). |
@@ -79,12 +79,14 @@ deploy: |
 
 ### aws-s3-site
 
-> Static site to S3 behind CloudFront. Optionally deploys the CloudFormation stack that owns the bucket and distribution first, then uploads with CloudFront-safe cache headers (fingerprinted assets cached for a year, everything else revalidated), removes stale files and invalidates the cache. Environment variables: AWS_ROLE_ARN, AWS_REGION (default us-east-1), and S3_BUCKET, CLOUDFRONT_DISTRIBUTION_ID, SITE_URL unless set below or output by the stack (BucketName, DistributionId, SiteUrl).
+> Static site to S3 behind CloudFront. Optionally deploys the CloudFormation stack that owns the bucket and distribution first, then uploads with CloudFront-safe cache headers (fingerprinted assets cached for a year, everything else revalidated), removes stale files and invalidates the cache. Environment variables: AWS_ROLE_ARN, AWS_REGION (default us-east-1) unless aws-role or aws-region say otherwise, and S3_BUCKET, CLOUDFRONT_DISTRIBUTION_ID, SITE_URL unless set below or output by the stack (BucketName, DistributionId, SiteUrl).
 
 Previews: off by default (`preview: true` deploys pull requests to the shared `preview` environment).
 
 | Option | Default | Description |
 |---|---|---|
+| `aws-role` | `AWS_ROLE_ARN` | Name of the environment variable (or secret) that holds the IAM role ARN to assume. |
+| `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable, else us-east-1. |
 | `build` | `build` | package.json script that builds the site, run if the project defines it; empty for none. |
 | `build-command` | `""` | Shell command that builds the site instead (e.g. `hugo --minify`). |
 | `output-dir` | `dist` | Build output directory, relative to `path`. |
@@ -108,6 +110,8 @@ Previews: off by default (`preview: true` deploys pull requests to the shared `p
 
 | Option | Default | Description |
 |---|---|---|
+| `aws-role` | `AWS_ROLE_ARN` | Name of the environment variable (or secret) that holds the IAM role ARN to assume. |
+| `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable, else us-east-1. |
 | `template` | `template.yaml` | Template file, relative to `path`. |
 | `stack-name` | `""` | Stack name. Defaults to samconfig.toml's, else <repository>-<name>-<environment> (<repository>-<environment> for an unnamed deployment at the repository root). |
 | `config-env` | `""` | samconfig.toml environment section to use. |
@@ -157,7 +161,9 @@ Previews: off by default (`preview: true` deploys pull requests to the shared `p
 | `build` | `""` | package.json script to run first, if the project defines it. |
 | `build-command` | `""` | Shell command to run first. |
 | `install` | `true` | Install the project's dependencies first. |
-| `aws` | `false` | Assume the environment's AWS_ROLE_ARN through OIDC before running the command. |
+| `aws` | `false` | Assume an IAM role through OIDC (see aws-role) before running the command. |
+| `aws-role` | `AWS_ROLE_ARN` | Name of the environment variable (or secret) that holds the IAM role ARN to assume. |
+| `aws-region` | `""` | AWS region. Defaults to the AWS_REGION variable, else us-east-1. |
 
 ### vercel
 
@@ -294,7 +300,7 @@ Previews: on by default, one per pull request.
 | `tag` | string | **required** | The draft release's tag (release.yml's `tag` output). |
 | `ref` | string | `""` | Commit to build (release.yml's `sha` output). Defaults to the triggering commit. |
 | `working-directory` | string | `.` | Directory to build in. |
-| `command` | string | **required** | Shell command that produces the files, e.g. "npm run build:release". |
+| `command` | string | `""` | Shell command that produces the files, e.g. "npm run build:release"; empty when they're already in the repository. |
 | `files` | string | **required** | Newline- or space-separated globs (relative to working-directory) of files to attach. |
 | `attest` | boolean | `true` | Create build provenance attestations (public repositories only; skipped automatically on private ones). |
 | `latest` | boolean | `true` | Mark the release as the repository's latest once published. |

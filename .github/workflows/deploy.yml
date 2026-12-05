@@ -123,8 +123,9 @@ jobs:
       - if: matrix.d.aws
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          # The deployment's aws-role names the variable (or secret) holding the role ARN.
+          role-to-assume: ${{ vars[matrix.d.aws-role] || secrets[matrix.d.aws-role] }} # zizmor: ignore[overprovisioned-secrets] one named secret
+          aws-region: ${{ matrix.d.aws-region || vars.AWS_REGION || 'us-east-1' }}
           role-session-name: gh-${{ github.run_id }}
 
       - name: Build

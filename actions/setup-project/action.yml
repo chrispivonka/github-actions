@@ -132,7 +132,7 @@ runs:
           for f in requirements.txt requirements-dev.txt; do
             if [[ -f $f ]]; then uv pip install --quiet -r "$f"; fi
           done
-          if [[ -f pyproject.toml ]]; then uv pip install --quiet -e .; fi
+          if grep -qs '^\[project\]' pyproject.toml; then uv pip install --quiet -e .; fi
         fi
 
     - if: inputs.install == 'true' && steps.info.outputs.go == 'true'
