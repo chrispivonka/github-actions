@@ -12,7 +12,15 @@ detects the repository's languages and tools.
    bootstrap/bootstrap-repo.sh chrispivonka/<repo> --app-id <id> --app-key-file <key.pem> [--pages]
    ```
 
-   Make sure the automation GitHub App is installed on the repository.
+   The automation app (auto-merge, task pull requests) can be connected to every repository at
+   once, and re-run whenever repositories are added:
+
+   ```sh
+   bootstrap/setup-app.sh --app-id <id> --app-key-file <key.pem>   # --dry-run to preview
+   ```
+
+   It checks the app's permissions and which repositories its installation reaches, then runs
+   the bootstrap with the app on each one.
 
 2. **Copy the workflow files**, unchanged apart from `with:`:
    - `templates/pipeline.yml` into `.github/workflows/pipeline.yml`, with the repository's
