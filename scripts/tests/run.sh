@@ -189,6 +189,63 @@ targets=$(yq -r '.targets | keys | .[]' "$root/scripts/deploy/targets.yml" | gre
 scripts_present=$(find "$scripts/deploy" -name '*.sh' ! -name build.sh ! -name aws.sh ! -name post-deploy.sh -exec basename {} .sh \; | sort | tr '\n' ' ')
 expect "a script per deployment target" "$scripts_present" "$targets"
 
+echo "bootstrap/setup.sh"
+toolkit_root=$root
+SETUP_LIB=1 source "$root/bootstrap/setup.sh"
+root=$toolkit_root
+tmp=$(mktemp -d)
+printf 'multi\nline' >"$tmp/secret.txt"
+cat >"$tmp/values" <<EOF
+# shared values only go where a deployment needs them
+[*]
+var VERCEL_ORG_ID=team_shared
+secret VERCEL_TOKEN=shared
+[site*]
+var AWS_REGION=us-west-2
+[site]
+secret VERCEL_TOKEN=specific
+[site:production]
+secret CERT=@$tmp/secret.txt
+var EMPTY=
+EOF
+vals=$(parse_values "$tmp/values" site)
+expect "values: matching sections, empty ones skipped" "$(jq -c 'map([.exact, .env, .kind, .name])' <<<"$vals")" \
+  '[[false,"","var","VERCEL_ORG_ID"],[false,"","secret","VERCEL_TOKEN"],[false,"","var","AWS_REGION"],[true,"","secret","VERCEL_TOKEN"],[true,"production","secret","CERT"]]'
+expect "values: @file reads the file" "$(jq -r '.[] | select(.name == "CERT") | .value' <<<"$vals")" $'multi\nline'
+expect "values: other repositories only get [*]" "$(parse_values "$tmp/values" other | jq -c 'map(.name)')" '["VERCEL_ORG_ID","VERCEL_TOKEN"]'
+printf '[*]\nvariable X=1\n' >"$tmp/bad"
+if parse_values "$tmp/bad" x >/dev/null 2>&1; then bad "values: rejects a malformed line"; else ok "values: rejects a malformed line"; fi
+deployments='{"preview":[{"name":"vercel","target":"vercel","aws":false,"project-id":"","secrets":"VERCEL_TOKEN","optional-secrets":""},
+  {"name":"api","target":"cloudflare-workers","aws":false,"neon":true,"secrets":"CLOUDFLARE_API_TOKEN","optional-secrets":""}],
+  "production":[{"name":"vercel","target":"vercel","aws":false,"project-id":"","secrets":"VERCEL_TOKEN API_KEY","optional-secrets":"DB"},
+  {"name":"site","target":"aws-s3-site","aws":true,"aws-role":"SITE_ROLE","stack-template":"infra/site.yml","secrets":"","optional-secrets":""}]}'
+needs=$(jq -c "$needs_filter" <<<"$deployments")
+expect "needs: per environment, from each target" "$(jq -r 'map("\(.env)/\(.kind)/\(.name)/\(.required)") | join(" ")' <<<"$needs")" \
+  "preview/var/CLOUDFLARE_ACCOUNT_ID/true preview/secret/CLOUDFLARE_API_TOKEN/true preview/secret/NEON_API_KEY/true preview/var/NEON_PROJECT_ID/true preview/var/VERCEL_ORG_ID/true preview/var/VERCEL_PROJECT_ID/true preview/secret/VERCEL_TOKEN/true production/secret/API_KEY/true production/var/AWS_REGION/false production/secret/DB/false production/var/SITE_ROLE/true production/var/VERCEL_ORG_ID/true production/var/VERCEL_PROJECT_ID/true production/secret/VERCEL_TOKEN/true"
+status=$(jq -n --argjson needs "$needs" '{name: "site", empty: false, default_branch: "main", has_main: true, default_ahead: null,
+  settings_ok: true, envs_missing: [], label_ok: true, rulesets_missing: [], other_rulesets: [], classic_protection: false,
+  app: {configured: false}, pages: {wanted: false, ok: true}, deploy_error: "", needs: $needs,
+  workflows: {pipeline: true, merge_when_green: true, dependabot: true, open_pr: null, others: []},
+  inventory: {repo: {vars: ["VERCEL_ORG_ID"], secrets: []}, env: {preview: {vars: [], secrets: ["CLOUDFLARE_API_TOKEN"]}, production: {vars: [], secrets: []}}}}')
+setup_plan() { jq -c --argjson vals "$1" --argjson reapply false "$plan_filter" <<<"$2"; }
+p=$(setup_plan "$(jq -c 'map(del(.value))' <<<"$vals")" "$status")
+expect "plan: only values to do" "$(jq -c .tasks <<<"$p")" '["values"]'
+expect "plan: the repository's own value wins; shared ones fill what's needed and missing" \
+  "$(jq -c '[.set[] | "\(.kind) \(.name) \(.env) \(.exact)"]' <<<"$p")" '["secret VERCEL_TOKEN  true","var AWS_REGION production false","secret CERT production true"]'
+expect "plan: still missing; both environments → one repository-level value" \
+  "$(jq -c '[.missing[] | "\(.name) \(.env)"]' <<<"$p")" '["API_KEY production","CLOUDFLARE_ACCOUNT_ID preview","NEON_API_KEY preview","NEON_PROJECT_ID preview","SITE_ROLE production","VERCEL_PROJECT_ID "]'
+p=$(setup_plan '[]' "$(jq '.default_branch = "master" | .has_main = false | .needs = [] | .label_ok = false | .workflows.dependabot = false' <<<"$status")")
+expect "plan: rename master, settings, workflow files" "$(jq -c '[.tasks, .branch, .settings_why]' <<<"$p")" '[["branch","settings","workflows"],"rename",["no-auto-merge label"]]'
+p=$(setup_plan '[]' "$(jq '.default_branch = "dev" | .default_ahead = 2 | .needs = [] | .workflows.pipeline = false' <<<"$status")")
+expect "plan: no branch switch while the default branch is ahead of main" "$(jq -c '[.tasks, (.notes | length)]' <<<"$p")" '[[],1]'
+printf '%s\n' package.json web/package.json node_modules/a/package.json uv.lock pyproject.toml tools/requirements.txt \
+  go.mod Dockerfile .devcontainer/Dockerfile infra/main.tf | dependabot_yml >"$tmp/dependabot.yml"
+expect "dependabot.yml: ecosystems and directories" \
+  "$(yq -o=json -I=0 '[.updates[] | ."package-ecosystem" + ":" + ((.directory // (.directories | join(","))))]' "$tmp/dependabot.yml")" \
+  '["npm:/,/web","pip:/tools","uv:/","gomod:/","docker:/","terraform:/infra","github-actions:/"]'
+ci_pipeline_yml "$root/templates/pipeline.yml" >"$tmp/ci-pipeline.yml"
+expect "CI-only pipeline.yml has no with:" "$(yq '.jobs.pipeline | has("with")' "$tmp/ci-pipeline.yml")" false
+
 echo "shellcheck"
 if command -v shellcheck >/dev/null; then
   if shellcheck --severity=warning -x "$scripts"/*.sh "$scripts"/deploy/*.sh "$scripts"/tests/*.sh "$root"/bootstrap/*.sh; then ok "scripts"; else bad "scripts"; fi
@@ -203,11 +260,12 @@ rm -f "$ref"
 echo "templates"
 mapfile -t templates < <(find "$root/templates" -name '*.yml' ! -name dependabot.yml | sort)
 if ! command -v actionlint >/dev/null && [[ $(uname -s) == Linux ]]; then "$scripts/install-tool.sh" actionlint >/dev/null; export PATH="${RUNNER_TOOL_CACHE:-${RUNNER_TEMP:-/tmp}}/gha-toolkit/bin:$PATH"; fi
-if actionlint "${templates[@]}"; then ok "actionlint"; else bad "actionlint"; fi
+if actionlint "${templates[@]}" "$tmp/ci-pipeline.yml"; then ok "actionlint"; else bad "actionlint"; fi
 # shellcheck source=../tool-versions.env
 source "$scripts/tool-versions.env"
 if command -v uvx >/dev/null; then zizmor=(uvx "zizmor@$ZIZMOR_VERSION"); else zizmor=(pipx run "zizmor==$ZIZMOR_VERSION"); fi
 if "${zizmor[@]}" --offline --quiet --config "$scripts/zizmor.yml" "${templates[@]}"; then ok "zizmor"; else bad "zizmor"; fi
 
+rm -rf "$tmp"
 echo "$pass passed, $fail failed"
 ((fail == 0))

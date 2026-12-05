@@ -36,8 +36,9 @@ The stages never change. What runs inside them does:
 | Deploy | one job for every deployment: settings → toolchains → credentials → build → deploy → post-deploy → URL | declared: `aws-s3-site`, `aws-sam`, `cloudflare-workers`, `vercel`, `github-pages`, `script` |
 
 A repository's whole setup is `.github/workflows/pipeline.yml`, `merge-when-green.yml` and
-`.github/dependabot.yml` (all from [`templates/`](templates/)), plus its settings, which
-`bootstrap/bootstrap-repo.sh` applies. The pipeline file is the same in every repository
+`.github/dependabot.yml` (all from [`templates/`](templates/)), plus its settings. `bootstrap/setup.sh`
+checks every repository and sets up whatever is missing (settings, rules, variables and secrets,
+the workflow files); run it after creating one. The pipeline file is the same in every repository
 except for `with:`:
 
 ```yaml
@@ -78,7 +79,8 @@ actions/             composite action shared by the workflows (setup-project)
 scripts/             the logic behind the workflows (deploy targets in scripts/deploy/), tool
                      pins, and tests
 templates/           the files every repository copies
-bootstrap/           repository setup script, rulesets, AWS OIDC CloudFormation
+bootstrap/           repository setup (setup.sh for all of them, bootstrap-repo.sh for one), rulesets,
+                     AWS OIDC CloudFormation
 tests/fixtures/      sample projects that CI runs against itself
 docs/                principles, onboarding, reference, maintenance
 ```
