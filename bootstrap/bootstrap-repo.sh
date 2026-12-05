@@ -9,6 +9,10 @@
 #   --app-key-file PATH    the App's private key (.pem); stored as a secret, never printed
 #   --required-check NAME  required status check (default "pipeline / ci / CI passed")
 #   --pages                set GitHub Pages to deploy from GitHub Actions
+#   --replace-rulesets     delete the repository's other branch and tag rulesets (older setups
+#                          that require checks the pipeline no longer produces), after saving
+#                          each one as JSON in --backup-dir
+#   --backup-dir DIR       where --replace-rulesets saves them (default ./ruleset-backups)
 #   --dry-run              print what would change without changing anything
 #
 # What it does:
@@ -27,12 +31,15 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo="" app_id="" app_key="" required_check="pipeline / ci / CI passed" pages=false dry=false
+replace=false backup_dir=./ruleset-backups
 while (($#)); do
   case $1 in
     --app-id) app_id=$2; shift 2 ;;
     --app-key-file) app_key=$2; shift 2 ;;
     --required-check) required_check=$2; shift 2 ;;
     --pages) pages=true; shift ;;
+    --replace-rulesets) replace=true; shift ;;
+    --backup-dir) backup_dir=$2; shift 2 ;;
     --dry-run) dry=true; shift ;;
     -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
@@ -106,6 +113,22 @@ if [[ -z $app_id ]]; then
 fi
 run "main: review required (owner and automation app exempt)" -- apply_ruleset "$here/rulesets/main-review.json"
 run "release tags can't be moved or deleted" -- apply_ruleset "$here/rulesets/version-tags.json"
+
+ours=$(jq -rs 'map(.name) | join("\n")' "$here"/rulesets/*.json)
+while IFS=$'\t' read -r id name; do
+  [[ -n $id ]] || continue
+  grep -qxF -- "$name" <<<"$ours" && continue
+  if ! $replace; then
+    echo "  note: another ruleset, \"$name\", also applies; --replace-rulesets removes it"
+    continue
+  fi
+  backup() {
+    mkdir -p "$backup_dir/${repo//\//_}" &&
+      gh api "repos/$repo/rulesets/$1" >"$backup_dir/${repo//\//_}/$(tr -c 'A-Za-z0-9._-' '_' <<<"$2").json" &&
+      gh api --method DELETE "repos/$repo/rulesets/$1"
+  }
+  run "remove older ruleset \"$name\" (saved in $backup_dir)" -- backup "$id" "$name"
+done < <(gh api "repos/$repo/rulesets" --jq '.[] | select(.source_type == "Repository" and (.target == "branch" or .target == "tag")) | [.id, .name] | @tsv')
 
 step "Security"
 try "Dependabot alerts" -- gh api --method PUT "repos/$repo/vulnerability-alerts"
