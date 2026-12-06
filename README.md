@@ -31,7 +31,7 @@ The stages never change. What runs inside them does:
 | Stage | Same everywhere | Fitted to the repository |
 |---|---|---|
 | Plan | validates `with:`, resolves deployments | |
-| CI | PR title, secrets, new vulnerabilities, workflow lint, one required check | detected: Node (npm/pnpm/bun), Python (uv), Go, Rust (Cargo), shell, Docker (optionally multi-platform), Compose, CloudFormation/SAM; opt-in: Playwright, Lighthouse, links, custom commands |
+| CI | PR title, secrets, new vulnerabilities, workflow lint, one required check | detected: Node (npm/pnpm/bun), Python (uv), Go, Rust (Cargo), shell, Docker (optionally multi-platform), Compose, CloudFormation/SAM; opt-in: Playwright, Lighthouse, links, custom commands, Rust coverage gate, PR checklist |
 | Release | SemVer tag and notes from Conventional Commits | optional: attached files, components, major tag |
 | Deploy | one job for every deployment: settings → toolchains → credentials → build → deploy → post-deploy → URL | declared: `aws-s3-site`, `aws-sam`, `cloudflare-workers`, `vercel`, `github-pages`, `script` |
 

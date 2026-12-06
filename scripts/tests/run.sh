@@ -17,6 +17,15 @@ for t in "Add x" "feat:missing space" "feature: x"; do
   if TITLE=$t GITHUB_STEP_SUMMARY=/dev/null "$scripts/pr-title.sh" >/dev/null 2>&1; then bad "rejects: $t"; else ok "rejects: $t"; fi
 done
 
+echo "pr-checklist.sh"
+checklist() { BODY=$1 AUTHOR=${2:-someone} AUTHOR_TYPE=${3:-User} GITHUB_STEP_SUMMARY=/dev/null "$scripts/pr-checklist.sh" >/dev/null 2>&1; }
+if checklist $'## Checklist\n- [x] tests pass\n- [X] app checked'; then ok "all ticked passes"; else bad "all ticked passes"; fi
+if checklist $'- [x] tests pass\n- [ ] app checked'; then bad "an unticked item fails"; else ok "an unticked item fails"; fi
+if checklist $'- [x] done\n<!--\n- [ ] example inside a comment\n-->'; then ok "items in HTML comments are ignored"; else bad "items in HTML comments are ignored"; fi
+if checklist $'No checklist at all.'; then ok "no checklist passes"; else bad "no checklist passes"; fi
+if checklist $'- [ ] not ticked' "dependabot[bot]" Bot; then ok "Dependabot is skipped"; else bad "Dependabot is skipped"; fi
+if checklist $'- [ ] not ticked' "latitude-bot[bot]" Bot; then ok "apps are skipped"; else bad "apps are skipped"; fi
+
 echo "next-release.sh"
 repo=$(mktemp -d)
 release() { (cd "$repo" && out=$(mktemp) && GITHUB_OUTPUT=$out NOTES_FILE=$repo.notes "$scripts/next-release.sh" >/dev/null && grep -A1 "^$1<<" "$out" | tail -n1); }
@@ -87,7 +96,15 @@ if command -v cargo >/dev/null; then
   else
     bad "rust-checks.sh on the fixture workspace"
   fi
+  if command -v cargo-llvm-cov >/dev/null; then
+    if (cd "$fixture" && CARGO_TARGET_DIR=$(mktemp -d) RUST_CHECKS=coverage GITHUB_STEP_SUMMARY=/dev/null "$scripts/rust-checks.sh" >/dev/null 2>&1); then
+      ok "coverage check passes at 100% on the fixture"
+    else
+      bad "coverage check passes at 100% on the fixture"
+    fi
+  fi
 fi
+if (cd "$root" && RUST_CHECKS=bogus "$scripts/rust-checks.sh" >/dev/null 2>&1); then bad "unknown Rust check fails"; else ok "unknown Rust check fails"; fi
 
 echo "project-info.sh"
 info() { (cd "$root" && out=$(mktemp) && GITHUB_OUTPUT=$out "$scripts/project-info.sh" "$1" >/dev/null 2>&1 && awk -v k="$2" '$0 ~ "^"k"<<" { getline; print; exit }' "$out"); }

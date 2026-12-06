@@ -79,7 +79,8 @@ All of it is optional; a repository that only needs CI and releases has no `with
 | `release-components` | Repositories that version parts separately (`www-v1.2.0`, `db-v0.3.0`). |
 | `release: false` | Repositories that should never create releases. |
 | `major-tag` | Repositories that publish GitHub Actions (moves `v1` to each release). |
-| `e2e`, `e2e-browsers`, `lighthouse`, `link-check`, `custom-checks`, `node-checks`, `exclude`, `docker-build` | CI extras and adjustments. |
+| `e2e`, `e2e-browsers`, `lighthouse`, `link-check`, `custom-checks`, `node-checks`, `rust-checks`, `rust-coverage`, `exclude`, `docker-build`, `docker-platforms` | CI extras and adjustments. `rust-checks: fmt clippy coverage build` enforces Rust coverage (`rust-coverage`, default 100%). |
+| `pr-checklist` | Fails pull requests until every checklist item in the description is ticked. Add `edited` to the pipeline's `pull_request` types so ticking re-runs CI. |
 
 ## Configuration names
 
