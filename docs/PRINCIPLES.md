@@ -25,10 +25,12 @@ checkpoints that only exist to slow you down.
 3. **The repository owns *how*; the workflows own *when* and *where*.** CI runs each stack's
    standard commands: the `package.json` scripts `format:check`, `lint`, `typecheck`, `check`,
    `test`, `build` and `test:e2e` when they exist; ruff, mypy and pytest for Python; gofmt,
-   vet and `go test` for Go. Repository-specific behaviour goes in those scripts, not in YAML.
+   vet and `go test` for Go; `cargo fmt`, Clippy and `cargo test` for Rust. Repository-specific
+   behaviour goes in those scripts, not in YAML.
 4. **Versions come from the repository's own files**: `.nvmrc`, `.node-version`, `engines`,
-   `packageManager`, `.python-version`, `go.mod`, `.ruby-version`. Lockfiles are mandatory and
-   installs never modify them (`npm ci`, `--frozen-lockfile`, `uv sync --locked`).
+   `packageManager`, `.python-version`, `go.mod`, `rust-toolchain.toml`, `.ruby-version`.
+   Lockfiles are mandatory and installs never modify them (`npm ci`, `--frozen-lockfile`,
+   `uv sync --locked`, `cargo --locked`).
 5. **One required check: `pipeline / ci / CI passed`.** It's the last job of CI and fails if any
    other check failed. Checks that don't apply are skipped without blocking anything, so pull
    requests only run what they touch. A mistake in `with:` fails the plan, which comes first,

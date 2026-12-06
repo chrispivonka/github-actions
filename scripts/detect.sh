@@ -6,7 +6,8 @@
 #   BASE_SHA  on pull requests, the base commit; projects the PR didn't touch are skipped
 #
 # Outputs (JSON unless noted):
-#   node, python, go    arrays of {"dir": "..."} for affected projects
+#   node, python, go, rust   arrays of {"dir": "..."} for affected projects (rust: Cargo
+#                       workspace roots, and crates outside any workspace)
 #   docker              array of {"file": "...", "context": "..."} for affected Dockerfiles
 #   compose, shell, cloudformation   arrays of file paths (all of them, not only affected)
 #   workflows           "true" when .github/workflows has files
@@ -15,7 +16,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 mapfile -t excludes < <(words "${EXCLUDE:-}")
 # Never treat vendored or generated trees as projects.
-excludes+=("node_modules/*" "*/node_modules/*" "vendor/*" "*/vendor/*" ".aws-sam/*" "*/.aws-sam/*")
+excludes+=("node_modules/*" "*/node_modules/*" "vendor/*" "*/vendor/*" ".aws-sam/*" "*/.aws-sam/*" "target/*" "*/target/*")
 
 excluded() {
   local path=$1 pattern
@@ -33,7 +34,7 @@ for f in "${all_files[@]}"; do excluded "$f" || files+=("$f"); done
 dir_of() { local d; d=$(dirname "$1"); printf '%s' "${d:-.}"; }
 has() { [[ -f $1 ]]; }
 
-node_dirs=() python_dirs=() go_dirs=() dockerfiles=() compose=() shell=() cfn=()
+node_dirs=() python_dirs=() go_dirs=() cargo_tomls=() dockerfiles=() compose=() shell=() cfn=()
 workflows=false
 
 for f in "${files[@]}"; do
@@ -46,6 +47,7 @@ for f in "${files[@]}"; do
       done ;;
     pyproject.toml | requirements.txt) python_dirs+=("$(dir_of "$f")") ;;
     go.mod) go_dirs+=("$(dir_of "$f")") ;;
+    Cargo.toml) cargo_tomls+=("$f") ;;
     Dockerfile | Dockerfile.* | *.Dockerfile | *.dockerfile)
       [[ $f == .devcontainer/* || $f == */.devcontainer/* ]] || dockerfiles+=("$f") ;;
     compose.yml | compose.yaml | compose.*.yml | compose.*.yaml | docker-compose.yml | docker-compose.yaml | docker-compose.*.yml | docker-compose.*.yaml)
@@ -84,6 +86,19 @@ for f in "${dockerfiles[@]}"; do d=$(dir_of "$f"); [[ $d != . ]] && project_dirs
 
 under() { [[ $2 == . || $1 == "$2"/* ]]; }
 
+# Rust: each Cargo workspace root, plus any crate that isn't inside a workspace (a workspace's
+# member crates are checked through their workspace).
+workspaces=() rust_dirs=()
+for f in "${cargo_tomls[@]}"; do grep -qE '^\[workspace\]' "$f" && workspaces+=("$(dir_of "$f")"); done
+for f in "${cargo_tomls[@]}"; do
+  d=$(dir_of "$f") member=false
+  for w in "${workspaces[@]}"; do
+    if [[ $d != "$w" ]] && under "$d" "$w"; then member=true; break; fi
+  done
+  $member || rust_dirs+=("$d")
+done
+for d in "${rust_dirs[@]}"; do [[ $d != . ]] && project_dirs+=("$d"); done
+
 # A change outside every sub-project (root config, lockfiles, CI files...) affects them all.
 everything=true
 if [[ -n ${BASE_SHA:-} ]]; then
@@ -111,12 +126,14 @@ json_list() { printf '%s\n' "$@" | sed '/^$/d' | sort -u | jq -R . | jq -sc .; }
 node=$(json_dirs "${node_dirs[@]}")
 python=$(json_dirs "${python_dirs[@]}")
 go=$(json_dirs "${go_dirs[@]}")
+rust=$(json_dirs "${rust_dirs[@]}")
 docker=$(for f in "${dockerfiles[@]}"; do d=$(dir_of "$f"); affected "$d" && printf '%s\n' "$f"; done |
   sort -u | jq -R . | jq -sc 'map({file: ., context: (split("/")[:-1] | join("/") | if . == "" then "." else . end)})')
 
 set_output node "$node"
 set_output python "$python"
 set_output go "$go"
+set_output rust "$rust"
 set_output docker "$docker"
 set_output compose "$(json_list "${compose[@]}")"
 set_output shell "$(json_list "${shell[@]}")"
@@ -124,7 +141,7 @@ set_output cloudformation "$(json_list "${cfn[@]}")"
 set_output workflows "$workflows"
 
 count() { jq length <<<"$1"; }
-line="node: $(count "$node"), python: $(count "$python"), go: $(count "$go"), docker: $(count "$docker"), compose: ${#compose[@]}, shell: ${#shell[@]}, cloudformation: ${#cfn[@]}, workflows: $workflows"
+line="node: $(count "$node"), python: $(count "$python"), go: $(count "$go"), rust: $(count "$rust"), docker: $(count "$docker"), compose: ${#compose[@]}, shell: ${#shell[@]}, cloudformation: ${#cfn[@]}, workflows: $workflows"
 [[ -n ${BASE_SHA:-} ]] && ! $everything && line+=" (limited to what this PR touches)"
 set_output summary "$line"
 log "$line"

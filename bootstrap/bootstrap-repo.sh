@@ -84,8 +84,8 @@ run "Actions on, any action allowed (third-party ones are pinned by SHA)" -- \
 undeclared=()
 while IFS= read -r wf; do
   [[ -n $wf ]] || continue
-  gh api "repos/$repo/contents/.github/workflows/$wf?ref=$default_branch" --jq .content | base64 -d |
-    grep -qE '^permissions:' || undeclared+=("$wf")
+  grep -qE '^permissions:' <<<"$(gh api "repos/$repo/contents/.github/workflows/$wf?ref=$default_branch" --jq .content | base64 -d)" ||
+    undeclared+=("$wf")
 done < <(gh api "repos/$repo/contents/.github/workflows?ref=$default_branch" \
   --jq '.[] | select(.type == "file" and (.name | test("\\.ya?ml$"))) | .name' 2>/dev/null || true)
 if ((${#undeclared[@]})); then
@@ -110,7 +110,7 @@ run "no-auto-merge (keeps merge-when-green away from a pull request)" -- \
 step "Environments"
 env_main_only() { # env_main_only NAME
   gh api --method PUT "repos/$repo/environments/$1" --input - <<<'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' &&
-    { gh api "repos/$repo/environments/$1/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx "$default_branch" ||
+    { grep -qx "$default_branch" <<<"$(gh api "repos/$repo/environments/$1/deployment-branch-policies" --jq '.branch_policies[].name')" ||
       gh api --method POST "repos/$repo/environments/$1/deployment-branch-policies" -f name="$default_branch" -f type=branch; }
 }
 run "preview (any branch)" -- gh api --method PUT "repos/$repo/environments/preview"

@@ -33,4 +33,6 @@ jobs:
     secrets: inherit # zizmor: ignore[secrets-inherit] the only way GitHub Environment secrets reach a reusable workflow
     with:
       custom-checks: scripts/tests/run.sh
+      docker-platforms: linux/amd64,linux/arm64 # exercises the multi-platform build path
+      rust-checks: fmt clippy test build
       major-tag: true

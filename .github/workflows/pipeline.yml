@@ -24,6 +24,10 @@ on:
         description: package.json scripts to run, in order, when a project defines them.
         type: string
         default: format:check lint typecheck check test build
+      rust-checks:
+        description: Rust checks to run, in order, in each Cargo workspace or standalone crate (fmt, clippy, test, build).
+        type: string
+        default: fmt clippy test
       e2e:
         description: Run the `test:e2e` script (Playwright) after the build, with browsers installed.
         type: boolean
@@ -52,6 +56,10 @@ on:
         description: Build each detected Dockerfile (after linting it). Images are never pushed.
         type: boolean
         default: true
+      docker-platforms:
+        description: Comma-separated platforms to build each Dockerfile for (e.g. "linux/amd64,linux/arm64"). Empty builds for the runner's platform only.
+        type: string
+        default: ""
       custom-checks:
         description: Extra shell commands run from the repo root after the toolchains are set up and dependencies installed.
         type: string
@@ -131,6 +139,7 @@ jobs:
     with:
       exclude: ${{ inputs.exclude }}
       node-checks: ${{ inputs.node-checks }}
+      rust-checks: ${{ inputs.rust-checks }}
       e2e: ${{ inputs.e2e }}
       e2e-browsers: ${{ inputs.e2e-browsers }}
       site-project: ${{ inputs.site-project }}
@@ -138,6 +147,7 @@ jobs:
       lighthouse: ${{ inputs.lighthouse }}
       link-check: ${{ inputs.link-check }}
       docker-build: ${{ inputs.docker-build }}
+      docker-platforms: ${{ inputs.docker-platforms }}
       custom-checks: ${{ inputs.custom-checks }}
       vulnerability-threshold: ${{ inputs.vulnerability-threshold }}
 

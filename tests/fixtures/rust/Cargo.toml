@@ -1,0 +1,4 @@
+# Sample Cargo workspace that CI runs against itself (the Rust job and scripts/tests/run.sh).
+[workspace]
+resolver = "3"
+members = ["hello"]
