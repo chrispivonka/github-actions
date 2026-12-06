@@ -34,5 +34,5 @@ jobs:
     with:
       custom-checks: scripts/tests/run.sh
       docker-platforms: linux/amd64,linux/arm64 # exercises the multi-platform build path
-      rust-checks: fmt clippy test build
+      rust-checks: fmt clippy coverage build # coverage: the fixture must stay at 100%
       major-tag: true

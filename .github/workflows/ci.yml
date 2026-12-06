@@ -10,7 +10,8 @@
 # Detected:    Node (package.json + lockfile), Python (pyproject.toml), Go (go.mod),
 #              Rust (Cargo workspaces and crates), shell scripts, Dockerfiles (optionally
 #              built for several platforms), Compose files, CloudFormation/SAM templates
-# Opt-in:      Playwright end-to-end tests, Lighthouse, link check, custom commands
+# Opt-in:      Playwright end-to-end tests, Lighthouse, link check, custom commands, Rust
+#              coverage gate, pull request checklist
 
 name: CI
 
@@ -29,6 +30,10 @@ on:
         description: Rust checks to run, in order, in each Cargo workspace or standalone crate (fmt, clippy, test, build).
         type: string
         default: fmt clippy test
+      rust-coverage:
+        description: Minimum Rust line, function and region coverage in percent, for the `coverage` Rust check.
+        type: string
+        default: "100"
       e2e:
         description: Run the `test:e2e` script (Playwright) after the build, with browsers installed.
         type: boolean
@@ -61,6 +66,10 @@ on:
         description: Comma-separated platforms to build each Dockerfile for (e.g. "linux/amd64,linux/arm64"). Empty builds for the runner's platform only.
         type: string
         default: ""
+      pr-checklist:
+        description: Fail pull requests while their description has unticked checklist items (for a pull request template's pre-merge checklist). Add `edited` to the pipeline's pull_request types so ticking re-runs it.
+        type: boolean
+        default: false
       custom-checks:
         description: Extra shell commands run from the repo root after the toolchains are set up and dependencies installed.
         type: string
@@ -136,6 +145,27 @@ jobs:
       - env:
           TITLE: ${{ github.event.pull_request.title }}
         run: '"$TOOLKIT/scripts/pr-title.sh"'
+
+  pr-checklist:
+    name: PR checklist
+    if: inputs.pr-checklist && github.event_name == 'pull_request' && github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - env:
+          BODY: ${{ github.event.pull_request.body }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+        run: '"$TOOLKIT/scripts/pr-checklist.sh"'
 
   secrets:
     name: Secrets
@@ -421,6 +451,8 @@ jobs:
           sparse-checkout: scripts
       - name: Toolchain
         working-directory: ${{ matrix.dir }}
+        env:
+          RUST_CHECKS: ${{ inputs.rust-checks }}
         run: '"$TOOLKIT/scripts/rust-checks.sh" toolchain'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -430,6 +462,7 @@ jobs:
         working-directory: ${{ matrix.dir }}
         env:
           RUST_CHECKS: ${{ inputs.rust-checks }}
+          RUST_COVERAGE: ${{ inputs.rust-coverage }}
         run: '"$TOOLKIT/scripts/rust-checks.sh"'
 
   shell:
@@ -651,7 +684,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [detect, pr-title, secrets, dependencies, workflows, node, python, go, rust, shell, docker, compose, cloudformation, custom, lighthouse, links]
+    needs: [detect, pr-title, pr-checklist, secrets, dependencies, workflows, node, python, go, rust, shell, docker, compose, cloudformation, custom, lighthouse, links]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
