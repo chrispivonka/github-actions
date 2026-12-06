@@ -46,6 +46,7 @@ value() { awk -v k="$1" '$0 ~ "^"k"<<" { getline; print; exit }' "$out"; }
 expect "node projects" "$(value node | jq -c '[.[].dir]')" '["tests/fixtures/node-bun","tests/fixtures/node-npm","tests/fixtures/node-pnpm"]'
 expect "python projects" "$(value python | jq -c '[.[].dir]')" '["tests/fixtures/python-uv"]'
 expect "go modules" "$(value go | jq -c '[.[].dir]')" '["tests/fixtures/go"]'
+expect "rust workspaces" "$(value rust | jq -c '[.[].dir]')" '["tests/fixtures/rust"]'
 expect "dockerfiles" "$(value docker | jq -c '[.[].file]')" '["tests/fixtures/docker/Dockerfile"]'
 expect "compose files" "$(value compose)" '["tests/fixtures/docker/compose.yml"]'
 expect "cloudformation templates" "$(value cloudformation)" '["bootstrap/aws/github-deploy-role.yml","bootstrap/aws/github-oidc-provider.yml","tests/fixtures/cloudformation/template.yaml"]'
@@ -69,7 +70,24 @@ py=$(mktemp -d)
 git -C "$py" init -q && mkdir -p "$py/svc" && echo requests >"$py/svc/requirements.txt" && touch "$py/svc/pyproject.toml" && git -C "$py" add -A
 : >"$out"; (cd "$py" && GITHUB_OUTPUT=$out "$scripts/detect.sh" >/dev/null 2>&1)
 expect "requirements.txt projects, once" "$(value python | jq -c '[.[].dir]')" '["svc"]'
-rm -rf "$mono" "$py" "$out"
+rs=$(mktemp -d)
+git -C "$rs" init -q && mkdir -p "$rs/ws/core" "$rs/tools/cli" "$rs/ws/target/x"
+printf '[workspace]\nmembers = ["core"]\n' >"$rs/ws/Cargo.toml"
+printf '[package]\nname = "core"\n' >"$rs/ws/core/Cargo.toml"
+printf '[package]\nname = "cli"\n' >"$rs/tools/cli/Cargo.toml"
+printf '[package]\nname = "built"\n' >"$rs/ws/target/x/Cargo.toml"
+git -C "$rs" add -A
+: >"$out"; (cd "$rs" && GITHUB_OUTPUT=$out "$scripts/detect.sh" >/dev/null 2>&1)
+expect "rust: workspace roots and standalone crates, not members or target/" "$(value rust | jq -c '[.[].dir]')" '["tools/cli","ws"]'
+rm -rf "$mono" "$py" "$rs" "$out"
+if command -v cargo >/dev/null; then
+  fixture=$root/tests/fixtures/rust
+  if (cd "$fixture" && CARGO_TARGET_DIR=$(mktemp -d) RUST_CHECKS="fmt clippy test" "$scripts/rust-checks.sh" >/dev/null 2>&1); then
+    ok "rust-checks.sh on the fixture workspace"
+  else
+    bad "rust-checks.sh on the fixture workspace"
+  fi
+fi
 
 echo "project-info.sh"
 info() { (cd "$root" && out=$(mktemp) && GITHUB_OUTPUT=$out "$scripts/project-info.sh" "$1" >/dev/null 2>&1 && awk -v k="$2" '$0 ~ "^"k"<<" { getline; print; exit }' "$out"); }

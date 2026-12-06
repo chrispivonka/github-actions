@@ -2,13 +2,14 @@
 #
 # Detects what the repository contains and runs only the checks that apply. The last job,
 # "CI passed", is the single required status check ("pipeline / ci / CI passed" in callers).
-# On pull requests, Node/Python/Go/Docker projects the PR doesn't touch are skipped; the gate
+# On pull requests, Node/Python/Go/Rust/Docker projects the PR doesn't touch are skipped; the gate
 # treats skipped jobs as fine.
 #
 # Always:      PR title (Conventional Commits), secret scan (gitleaks), new dependency
 #              vulnerabilities (OSV-Scanner), workflow lint (actionlint + zizmor)
 # Detected:    Node (package.json + lockfile), Python (pyproject.toml), Go (go.mod),
-#              shell scripts, Dockerfiles, Compose files, CloudFormation/SAM templates
+#              Rust (Cargo workspaces and crates), shell scripts, Dockerfiles (optionally
+#              built for several platforms), Compose files, CloudFormation/SAM templates
 # Opt-in:      Playwright end-to-end tests, Lighthouse, link check, custom commands
 
 name: CI
@@ -24,6 +25,10 @@ on:
         description: package.json scripts to run, in order, when a project defines them.
         type: string
         default: format:check lint typecheck check test build
+      rust-checks:
+        description: Rust checks to run, in order, in each Cargo workspace or standalone crate (fmt, clippy, test, build).
+        type: string
+        default: fmt clippy test
       e2e:
         description: Run the `test:e2e` script (Playwright) after the build, with browsers installed.
         type: boolean
@@ -52,6 +57,10 @@ on:
         description: Build each detected Dockerfile (after linting it). Images are never pushed.
         type: boolean
         default: true
+      docker-platforms:
+        description: Comma-separated platforms to build each Dockerfile for (e.g. "linux/amd64,linux/arm64"). Empty builds for the runner's platform only.
+        type: string
+        default: ""
       custom-checks:
         description: Extra shell commands run from the repo root after the toolchains are set up and dependencies installed.
         type: string
@@ -81,6 +90,7 @@ jobs:
       node: ${{ steps.detect.outputs.node }}
       python: ${{ steps.detect.outputs.python }}
       go: ${{ steps.detect.outputs.go }}
+      rust: ${{ steps.detect.outputs.rust }}
       docker: ${{ steps.detect.outputs.docker }}
       compose: ${{ steps.detect.outputs.compose }}
       shell: ${{ steps.detect.outputs.shell }}
@@ -386,6 +396,42 @@ jobs:
           version: v2.15.0
           working-directory: ${{ matrix.dir }}
 
+  rust:
+    name: Rust (${{ matrix.dir }})
+    needs: detect
+    if: needs.detect.outputs.rust != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.rust) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/gha-toolkit
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Toolchain
+        working-directory: ${{ matrix.dir }}
+        run: '"$TOOLKIT/scripts/rust-checks.sh" toolchain'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ matrix.dir }}
+          key: ${{ inputs.rust-checks }}
+      - name: Checks
+        working-directory: ${{ matrix.dir }}
+        env:
+          RUST_CHECKS: ${{ inputs.rust-checks }}
+        run: '"$TOOLKIT/scripts/rust-checks.sh"'
+
   shell:
     name: Shell
     needs: detect
@@ -439,6 +485,8 @@ jobs:
         env:
           FILE: ${{ matrix.file }}
         run: hadolint --failure-threshold warning --format tty "$FILE"
+      - if: inputs.docker-build && inputs.docker-platforms != ''
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - if: inputs.docker-build
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - if: inputs.docker-build
@@ -447,6 +495,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
+          platforms: ${{ inputs.docker-platforms }}
           push: false
           cache-from: type=gha,scope=${{ matrix.file }}
           cache-to: type=gha,mode=max,scope=${{ matrix.file }}
@@ -602,7 +651,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [detect, pr-title, secrets, dependencies, workflows, node, python, go, shell, docker, compose, cloudformation, custom, lighthouse, links]
+    needs: [detect, pr-title, secrets, dependencies, workflows, node, python, go, rust, shell, docker, compose, cloudformation, custom, lighthouse, links]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}

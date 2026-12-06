@@ -33,6 +33,7 @@ building blocks of `pipeline.yml` and may change within a major version.
 |---|---|---|---|
 | `exclude` | string | `""` | Newline- or space-separated globs of paths that detection should ignore (e.g. "examples/* legacy/*"). |
 | `node-checks` | string | `format:check lint typecheck check test build` | package.json scripts to run, in order, when a project defines them. |
+| `rust-checks` | string | `fmt clippy test` | Rust checks to run, in order, in each Cargo workspace or standalone crate (fmt, clippy, test, build). |
 | `e2e` | boolean | `false` | Run the `test:e2e` script (Playwright) after the build, with browsers installed. |
 | `e2e-browsers` | string | `chromium` | Playwright browsers to install, or "all" for chromium, firefox and webkit. |
 | `site-project` | string | `.` | Node project directory whose build output Lighthouse and the link check use. |
@@ -40,6 +41,7 @@ building blocks of `pipeline.yml` and may change within a major version.
 | `lighthouse` | boolean | `false` | Run Lighthouse CI on the built site, using the repo's lighthouserc file for budgets. |
 | `link-check` | boolean | `false` | Check that every internal link in the built site resolves (lychee, offline). |
 | `docker-build` | boolean | `true` | Build each detected Dockerfile (after linting it). Images are never pushed. |
+| `docker-platforms` | string | `""` | Comma-separated platforms to build each Dockerfile for (e.g. "linux/amd64,linux/arm64"). Empty builds for the runner's platform only. |
 | `custom-checks` | string | `""` | Extra shell commands run from the repo root after the toolchains are set up and dependencies installed. |
 | `vulnerability-threshold` | string | `7.0` | CVSS score at or above which a newly introduced dependency vulnerability fails a PR. |
 | `release` | boolean | `true` | Create a release (SemVer tag and GitHub Release) when release-worthy commits merge, and deploy it. With false, every merge to main that passes CI deploys instead. |
@@ -250,19 +252,21 @@ Previews: on by default, one per pull request.
 >
 > Detects what the repository contains and runs only the checks that apply. The last job,
 > "CI passed", is the single required status check ("pipeline / ci / CI passed" in callers).
-> On pull requests, Node/Python/Go/Docker projects the PR doesn't touch are skipped; the gate
+> On pull requests, Node/Python/Go/Rust/Docker projects the PR doesn't touch are skipped; the gate
 > treats skipped jobs as fine.
 >
 > Always:      PR title (Conventional Commits), secret scan (gitleaks), new dependency
 >              vulnerabilities (OSV-Scanner), workflow lint (actionlint + zizmor)
 > Detected:    Node (package.json + lockfile), Python (pyproject.toml), Go (go.mod),
->              shell scripts, Dockerfiles, Compose files, CloudFormation/SAM templates
+>              Rust (Cargo workspaces and crates), shell scripts, Dockerfiles (optionally
+>              built for several platforms), Compose files, CloudFormation/SAM templates
 > Opt-in:      Playwright end-to-end tests, Lighthouse, link check, custom commands
 
 | Input | Type | Default | Description |
 |---|---|---|---|
 | `exclude` | string | `""` | Newline- or space-separated globs of paths that detection should ignore (e.g. "examples/* legacy/*"). |
 | `node-checks` | string | `format:check lint typecheck check test build` | package.json scripts to run, in order, when a project defines them. |
+| `rust-checks` | string | `fmt clippy test` | Rust checks to run, in order, in each Cargo workspace or standalone crate (fmt, clippy, test, build). |
 | `e2e` | boolean | `false` | Run the `test:e2e` script (Playwright) after the build, with browsers installed. |
 | `e2e-browsers` | string | `chromium` | Playwright browsers to install, or "all" for chromium, firefox and webkit. |
 | `site-project` | string | `.` | Node project directory whose build output Lighthouse and the link check use. |
@@ -270,6 +274,7 @@ Previews: on by default, one per pull request.
 | `lighthouse` | boolean | `false` | Run Lighthouse CI on the built site, using the repo's lighthouserc file for budgets. |
 | `link-check` | boolean | `false` | Check that every internal link in the built site resolves (lychee, offline). |
 | `docker-build` | boolean | `true` | Build each detected Dockerfile (after linting it). Images are never pushed. |
+| `docker-platforms` | string | `""` | Comma-separated platforms to build each Dockerfile for (e.g. "linux/amd64,linux/arm64"). Empty builds for the runner's platform only. |
 | `custom-checks` | string | `""` | Extra shell commands run from the repo root after the toolchains are set up and dependencies installed. |
 | `vulnerability-threshold` | string | `7.0` | CVSS score at or above which a newly introduced dependency vulnerability fails a PR. |
 

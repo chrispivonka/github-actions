@@ -384,7 +384,7 @@ preflight() {
     command -v "$tool" >/dev/null || die "$tool is required (brew install $tool)"
   done
   gh auth status >/dev/null 2>&1 || die "gh isn't signed in: run gh auth login"
-  scopes=$(gh auth status 2>&1 | grep -m1 'Token scopes' || true)
+  scopes=$(grep -m1 'Token scopes' <<<"$(gh auth status 2>&1)" || true)
   if [[ -n $scopes && $scopes != *workflow* ]]; then
     workflow_scope=false
     warn "gh's token lacks the workflow scope, which adding workflow files needs: gh auth refresh -s workflow"
@@ -576,7 +576,7 @@ scan_all() {
   mapfile -t all < <(jq -r --argjson forks "$forks" 'select((.isArchived | not) and ($forks or (.isFork | not))) | .name' "$work/nodes.jsonl")
   if ((${#repos[@]})); then
     for r in "${repos[@]}"; do
-      printf '%s\n' "${all[@]}" | grep -qxF -- "$r" || die "No repository $owner/$r (or it's archived, or a fork without --include-forks)."
+      grep -qxF -- "$r" < <(printf '%s\n' "${all[@]}") || die "No repository $owner/$r (or it's archived, or a fork without --include-forks)."
     done
     selected=("${repos[@]}")
   else
