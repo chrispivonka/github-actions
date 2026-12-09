@@ -204,7 +204,7 @@ ci_pipeline_yml() {
 
 # dependabot_yml: .github/dependabot.yml for the files listed on stdin (repository-relative
 # paths), following templates/dependabot.yml: runtime updates are fix(deps) (they release),
-# dev-only and CI ones chore/ci (they don't); patch and minor merge themselves once green.
+# dev-only and CI ones chore/ci (they don't); every update merges itself once green.
 dependabot_yml() {
   local -A dirs=()
   local path dir base eco
@@ -235,8 +235,8 @@ dependabot_yml() {
   fi
   cat <<'EOF'
 # Weekly dependency updates. Runtime updates are `fix(deps)`, so merging one releases (and
-# deploys) a patch; dev-only and CI updates are `chore`/`ci`, so they don't. Patch and minor
-# updates merge themselves once green (merge-when-green.yml); majors wait for you.
+# deploys) a patch; dev-only and CI updates are `chore`/`ci`, so they don't. Every update,
+# major ones too, merges itself once green (merge-when-green.yml); a failing check holds it.
 version: 2
 updates:
 EOF
@@ -790,7 +790,7 @@ do_workflows() { # do_workflows REPO: a pull request with the missing workflow f
     for f in "${added[@]}"; do
       case $f in
         */pipeline.yml) echo "- \`$f\`: CI on every pull request, releases on merge. CI detects what to check; to deploy, add a \`with:\` block (examples in the toolkit's \`templates/pipeline.yml\`)." ;;
-        */merge-when-green.yml) echo "- \`$f\`: merges your pull requests, and Dependabot's patch and minor updates, once the pipeline passes." ;;
+        */merge-when-green.yml) echo "- \`$f\`: merges your pull requests, and Dependabot's updates, once the pipeline passes." ;;
         */dependabot.yml) echo "- \`$f\`: weekly updates for $(grep -oE 'package-ecosystem: [a-z-]+' "$tmp/dependabot.yml" | cut -d' ' -f2 | paste -sd, - | sed 's/,/, /g')." ;;
       esac
     done

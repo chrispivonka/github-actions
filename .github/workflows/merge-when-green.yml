@@ -1,5 +1,5 @@
-# Merges this repository's eligible pull requests (the owner's, Dependabot patch/minor
-# updates, automation PRs) once the pipeline passes. See auto-merge.yml.
+# Merges this repository's eligible pull requests (the owner's, Dependabot's,
+# automation PRs) once the pipeline passes. See auto-merge.yml.
 name: Merge when green
 
 on:
