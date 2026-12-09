@@ -119,7 +119,9 @@ affected() {
 
 json_dirs() {
   local d
-  for d in "$@"; do affected "$d" && printf '%s\n' "$d"; done | sort -u | jq -R . | jq -sc 'map({dir: .})'
+  # `if`, not `affected && printf`: an unaffected last entry would end the loop with status 1,
+  # which pipefail turns into a failed assignment and set -e into a failed job.
+  for d in "$@"; do if affected "$d"; then printf '%s\n' "$d"; fi; done | sort -u | jq -R . | jq -sc 'map({dir: .})'
 }
 json_list() { printf '%s\n' "$@" | sed '/^$/d' | sort -u | jq -R . | jq -sc .; }
 
@@ -127,7 +129,7 @@ node=$(json_dirs "${node_dirs[@]}")
 python=$(json_dirs "${python_dirs[@]}")
 go=$(json_dirs "${go_dirs[@]}")
 rust=$(json_dirs "${rust_dirs[@]}")
-docker=$(for f in "${dockerfiles[@]}"; do d=$(dir_of "$f"); affected "$d" && printf '%s\n' "$f"; done |
+docker=$(for f in "${dockerfiles[@]}"; do d=$(dir_of "$f"); if affected "$d"; then printf '%s\n' "$f"; fi; done |
   sort -u | jq -R . | jq -sc 'map({file: ., context: (split("/")[:-1] | join("/") | if . == "" then "." else . end)})')
 
 set_output node "$node"

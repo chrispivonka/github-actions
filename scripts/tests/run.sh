@@ -72,6 +72,13 @@ git -C "$mono" add -A && git -C "$mono" commit -q -m init && base=$(git -C "$mon
 echo '{"name":"web"}' >"$mono/web/package.json" && git -C "$mono" commit -qam "touch web"
 : >"$out"; (cd "$mono" && GITHUB_OUTPUT=$out BASE_SHA=$base "$scripts/detect.sh" >/dev/null 2>&1)
 expect "PR touching one project" "$(value node | jq -c '[.[].dir]')" '["web"]'
+# Touching only the first project leaves the last one unaffected: detect must still succeed.
+api=$(git -C "$mono" rev-parse HEAD)
+git -C "$mono" checkout -q "$base" && echo '{"name":"api"}' >"$mono/api/package.json" && git -C "$mono" commit -qam "touch api"
+: >"$out"
+if (cd "$mono" && GITHUB_OUTPUT=$out BASE_SHA=$base "$scripts/detect.sh" >/dev/null 2>&1); then ok "PR leaving the last project untouched succeeds"; else bad "PR leaving the last project untouched succeeds"; fi
+expect "PR touching only the first project" "$(value node | jq -c '[.[].dir]')" '["api"]'
+git -C "$mono" checkout -q "$api"
 echo "x" >"$mono/README.md" && git -C "$mono" add -A && git -C "$mono" commit -qm "shared"
 : >"$out"; (cd "$mono" && GITHUB_OUTPUT=$out BASE_SHA=$base "$scripts/detect.sh" >/dev/null 2>&1)
 expect "PR touching a shared file" "$(value node | jq -c '[.[].dir]')" '["api","web"]'
