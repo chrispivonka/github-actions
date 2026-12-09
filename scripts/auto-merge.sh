@@ -5,7 +5,7 @@
 # Eligible without review:
 #   owner       opened by the repository owner, every commit authored by the owner, and the
 #               run was started and re-run only by the owner;
-#   dependabot  Dependabot patch/minor updates (majors wait for a human);
+#   dependabot  Dependabot updates of any size (CI is the gate: a failing check holds one);
 #   automation  pull requests the automation app opened from an automation/* branch.
 # Everything else waits for the owner's approval, as the branch rules require.
 #
@@ -16,7 +16,7 @@
 #   MODE             "check" (default) or "merge"
 #   GH_TOKEN         check: a read token; merge: the app token
 #   REPO             owner/name
-#   ALLOW_DEPENDABOT "true" to merge Dependabot patch/minor updates
+#   ALLOW_DEPENDABOT "true" to merge Dependabot updates
 #   SKIP_LABEL       label that opts a pull request out (default no-auto-merge)
 #   APP_ID           check mode: the automation app's ID; without one nothing is merged
 #   PR, SHA, TITLE   merge mode: values from check mode's outputs
@@ -72,10 +72,6 @@ if [[ $author_id == "$owner_id" ]]; then
   kind=owner
 elif [[ $author_login == "dependabot[bot]" ]]; then
   [[ ${ALLOW_DEPENDABOT:-true} == true ]] || skip "Dependabot auto-merge is turned off"
-  message=$(gh api "repos/$REPO/commits/$head_sha" --jq .commit.message)
-  if grep -q 'update-type: version-update:semver-major' <<<"$message"; then
-    skip "#$pr is a major Dependabot update; it needs a review"
-  fi
   kind=dependabot
 elif [[ $author_type == Bot && $head_ref == automation/* ]]; then
   kind=automation

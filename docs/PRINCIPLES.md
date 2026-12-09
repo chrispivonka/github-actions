@@ -75,7 +75,8 @@ checkpoints that only exist to slow you down.
     switching hosts doesn't mean hunting for configuration.
 11. **Bots propose; they never push.** Scheduled jobs that change files open a pull request from
     the automation app. Pull requests merge themselves once green when they're the owner's own
-    (every commit by the owner), a Dependabot patch or minor update, or the automation app's.
+    (every commit by the owner), Dependabot's (major updates too: a failing check is what holds
+    one back), or the automation app's.
     Everyone else's wait for the owner's approval.
 12. **Artifacts, not commits.** Generated outputs (packages, PDFs, data) go to GitHub Releases,
     with SHA-256 checksums and, on public repositories, build provenance attestations.

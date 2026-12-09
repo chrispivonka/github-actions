@@ -189,7 +189,7 @@ Previews: on by default, one per pull request.
 
 > Auto-merge: squash-merges a pull request as soon as its pipeline is green, when it is
 >   - the repository owner's own (every commit by the owner, runs started only by the owner),
->   - a Dependabot patch or minor update, or
+>   - a Dependabot update (major ones too: the pipeline is the gate), or
 >   - opened by the automation app from an automation/* branch (run-task.yml).
 > Every other pull request waits for the owner's approval, which the branch rules require.
 >
@@ -209,7 +209,7 @@ Previews: on by default, one per pull request.
 
 | Input | Type | Default | Description |
 |---|---|---|---|
-| `dependabot` | boolean | `true` | Merge Dependabot patch and minor updates without review. |
+| `dependabot` | boolean | `true` | Merge Dependabot updates, major ones included, without review once the pipeline passes. |
 | `skip-label` | string | `no-auto-merge` | Label that keeps a pull request from being merged automatically. |
 
 ## run-task.yml

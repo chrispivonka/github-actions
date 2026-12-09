@@ -1,4 +1,4 @@
-# Merges the owner's own pull requests, Dependabot patch/minor updates and automation PRs as
+# Merges the owner's own pull requests, Dependabot updates (majors too) and automation PRs as
 # soon as the pipeline passes. Everyone else's pull requests wait for the owner's approval.
 # Needs the `automation` environment (bootstrap/bootstrap-repo.sh sets it up).
 name: Merge when green
