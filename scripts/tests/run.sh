@@ -123,6 +123,26 @@ expect "pnpm version file" "$(info tests/fixtures/node-pnpm pm-file)" tests/fixt
 expect "node version from engines" "$(info tests/fixtures/node-npm node-version-file)" tests/fixtures/node-npm/package.json
 expect "python detected" "$(info tests/fixtures/python-uv python)" true
 expect "go detected" "$(info tests/fixtures/go go)" true
+# mise.toml pins: the nearest config wins, and packageManager beats mise for the package manager.
+mise_repo=$(mktemp -d)
+mkdir -p "$mise_repo/app" "$mise_repo/pinned" "$mise_repo/pn"
+for d in app pinned pn; do printf '{"name":"x"}\n' >"$mise_repo/$d/package.json"; done
+: >"$mise_repo/app/bun.lock"; : >"$mise_repo/pinned/bun.lock"; : >"$mise_repo/pn/pnpm-lock.yaml"
+printf '[tools]\nnode = "26"\nbun = "1.4.5"\npnpm = { version = "10.4.1" }\n' >"$mise_repo/mise.toml"
+printf '[tools]\nnode = ["24", "22"]\n' >"$mise_repo/pinned/mise.toml"
+printf '{"name":"x","packageManager":"bun@1.3.0"}\n' >"$mise_repo/pinned/package.json"
+minfo() { (cd "$mise_repo" && out=$(mktemp) && GITHUB_OUTPUT=$out "$scripts/project-info.sh" "$1" >/dev/null 2>&1 && awk -v k="$2" '$0 ~ "^"k"<<" { getline; print; exit }' "$out"); }
+expect "node version from the root mise.toml" "$(minfo app node-version)" 26
+expect "no node version file with mise.toml" "$(minfo app node-version-file)" ""
+expect "bun version from the root mise.toml" "$(minfo app bun-version)" 1.4.5
+expect "project mise.toml beats the root (first of a list)" "$(minfo pinned node-version)" 24
+expect "packageManager beats mise.toml for bun" "$(minfo pinned bun-version)" 1.3.0
+expect "pnpm version from a mise.toml table" "$(minfo pn pnpm-version)" 10.4.1
+printf '[tools]\nnode = "lts"\n' >"$mise_repo/mise.toml"
+expect "mise lts means the latest LTS" "$(minfo app node-version)" "lts/*"
+printf '26\n' >"$mise_repo/app/.nvmrc"
+expect ".nvmrc in the project beats the root mise.toml" "$(minfo app node-version-file)" app/.nvmrc
+rm -rf "$mise_repo"
 
 echo "export-env.sh"
 envfile=$(mktemp)
