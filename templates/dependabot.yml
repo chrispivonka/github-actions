@@ -1,5 +1,6 @@
 # Copy to .github/dependabot.yml and keep the ecosystems the repository uses
-# (npm also covers pnpm and bun lockfiles; uv, pip, gomod, docker, bundler...).
+# (npm also covers pnpm and yarn lockfiles; a project with bun.lock needs `bun` instead, with
+# the same options; uv, pip, gomod, docker, bundler...).
 #
 # Commit prefixes decide what ships: runtime dependency updates are `fix(deps)`, so merging
 # one releases and deploys a patch; dev-only and CI updates are `chore`/`ci`, so they don't.

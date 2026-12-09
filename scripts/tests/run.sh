@@ -307,6 +307,10 @@ printf '%s\n' package.json web/package.json node_modules/a/package.json uv.lock 
 expect "dependabot.yml: ecosystems and directories" \
   "$(yq -o=json -I=0 '[.updates[] | ."package-ecosystem" + ":" + ((.directory // (.directories | join(","))))]' "$tmp/dependabot.yml")" \
   '["npm:/,/web","pip:/tools","uv:/","gomod:/","docker:/","terraform:/infra","github-actions:/"]'
+printf '%s\n' bun.lock package.json web/package.json db/package.json db/bun.lock | dependabot_yml >"$tmp/dependabot.yml"
+expect "dependabot.yml: Bun projects use the bun ecosystem" \
+  "$(yq -o=json -I=0 '[.updates[] | ."package-ecosystem" + ":" + ((.directory // (.directories | join(",")))) + ":" + (.commit-message.prefix-development // "")]' "$tmp/dependabot.yml")" \
+  '["npm:/web:chore","bun:/,/db:chore","github-actions:/:"]'
 ci_pipeline_yml "$root/templates/pipeline.yml" >"$tmp/ci-pipeline.yml"
 expect "CI-only pipeline.yml has no with:" "$(yq '.jobs.pipeline | has("with")' "$tmp/ci-pipeline.yml")" false
 
