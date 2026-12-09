@@ -120,7 +120,7 @@ jobs:
         run: echo "at=$(date -u -d "+$DAYS days" +%Y-%m-%dT%H:%M:%SZ)" >>"$GITHUB_OUTPUT"
       - id: neon
         if: matrix.d.neon
-        uses: neondatabase/create-branch-action@72ed4f69a12b6be9c16aebfad893f6a21e9aba8b # 6.4.0
+        uses: neondatabase/create-branch-action@72ed4f69a12b6be9c16aebfad893f6a21e9aba8b # v6.4.0
         with:
           project_id: ${{ vars.NEON_PROJECT_ID }}
           branch_name: preview/pr-${{ github.event.pull_request.number }}
