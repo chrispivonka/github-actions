@@ -49,7 +49,7 @@ It remembers the app ID, key path and values file in `~/.config/github-actions-s
    Delete the repository's old workflows in the same pull request.
 
 3. **Make the repository fit the conventions** if it doesn't yet:
-   - a committed lockfile and a pinned runtime version (`.nvmrc`, `packageManager`,
+   - a committed lockfile and a pinned runtime version (`mise.toml`, `.nvmrc`, `packageManager`,
      `.python-version`, `go.mod`, `rust-toolchain.toml`);
    - `package.json` scripts with the standard names (`lint`, `test`, `build`, ...), or set
      `node-checks`;

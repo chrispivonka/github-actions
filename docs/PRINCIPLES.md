@@ -27,8 +27,10 @@ checkpoints that only exist to slow you down.
    `test`, `build` and `test:e2e` when they exist; ruff, mypy and pytest for Python; gofmt,
    vet and `go test` for Go; `cargo fmt`, Clippy and `cargo test` for Rust. Repository-specific
    behaviour goes in those scripts, not in YAML.
-4. **Versions come from the repository's own files**: `.nvmrc`, `.node-version`, `engines`,
-   `packageManager`, `.python-version`, `go.mod`, `rust-toolchain.toml`, `.ruby-version`.
+4. **Versions come from the repository's own files**: `mise.toml` (Node, Bun, pnpm), `.nvmrc`,
+   `.node-version`, `engines`, `packageManager`, `.python-version`, `go.mod`,
+   `rust-toolchain.toml`, `.ruby-version`. A file in the project's directory wins over one at
+   the repository root, as in mise itself; `packageManager` wins over `mise.toml`.
    Lockfiles are mandatory and installs never modify them (`npm ci`, `--frozen-lockfile`,
    `uv sync --locked`, `cargo --locked`).
 5. **One required check: `pipeline / ci / CI passed`.** It's the last job of CI and fails if any

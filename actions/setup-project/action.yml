@@ -1,8 +1,8 @@
 name: Set up project
 description: >-
   Installs the toolchains a project directory needs (Node with npm/pnpm/bun, Python with uv,
-  Go, Ruby) at the versions the repository pins, restores caches, and installs dependencies
-  from the lockfile without modifying it. Internal to chrispivonka/github-actions.
+  Go, Ruby) at the versions the repository pins (in mise.toml or each tool's own version file),
+  restores caches, and installs dependencies from the lockfile without modifying it. Internal to chrispivonka/github-actions.
 
 inputs:
   directory:
@@ -59,6 +59,7 @@ runs:
 
     # pnpm has to exist before setup-node so setup-node can cache its store.
     # pnpm reads its version from packageManager; passing a version as well is an error.
+    # Without packageManager the version comes from mise.toml, else latest.
     - if: steps.info.outputs.pm == 'pnpm' && steps.info.outputs.pm-file != ''
       uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
@@ -66,7 +67,7 @@ runs:
     - if: steps.info.outputs.pm == 'pnpm' && steps.info.outputs.pm-file == ''
       uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
-        version: latest
+        version: ${{ steps.info.outputs.pnpm-version }}
 
     - if: steps.info.outputs.node == 'true'
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
