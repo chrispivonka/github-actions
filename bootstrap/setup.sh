@@ -206,8 +206,8 @@ ci_pipeline_yml() {
 # paths), following templates/dependabot.yml: runtime updates are fix(deps) (they release),
 # dev-only and CI ones chore/ci (they don't); every update merges itself once green.
 dependabot_yml() {
-  local -A dirs=()
-  local path dir base eco
+  local -A dirs=() bun=()
+  local path dir base eco d rest
   while IFS= read -r path; do
     [[ $path == */node_modules/* || $path == node_modules/* || $path == */vendor/* || $path == vendor/* ||
       $path == .devcontainer/* || $path == */.devcontainer/* ]] && continue
@@ -215,6 +215,7 @@ dependabot_yml() {
     base=${path##*/}
     case $base in
       package.json) eco=npm ;;
+      bun.lock | bun.lockb) bun[$dir]=1; continue ;;
       uv.lock) eco=uv ;;
       requirements*.txt | pyproject.toml | Pipfile) eco=pip ;;
       go.mod) eco=gomod ;;
@@ -228,6 +229,15 @@ dependabot_yml() {
     esac
     dirs[$eco]+="$dir"$'\n'
   done
+  # Dependabot's npm ecosystem refuses a directory that Bun manages (bun.lock); bun covers it.
+  if [[ -n ${dirs[npm]:-} ]] && ((${#bun[@]})); then
+    rest=""
+    while IFS= read -r d; do
+      [[ -n $d ]] || continue
+      if [[ -n ${bun[$d]:-} ]]; then dirs[bun]+="$d"$'\n'; else rest+="$d"$'\n'; fi
+    done <<<"${dirs[npm]}"
+    if [[ -n $rest ]]; then dirs[npm]=$rest; else unset 'dirs[npm]'; fi
+  fi
   # uv manages a directory's pyproject.toml; pip covers the rest.
   if [[ -n ${dirs[uv]:-} && -n ${dirs[pip]:-} ]]; then
     dirs[pip]=$(grep -vxF -f <(printf '%s' "${dirs[uv]}") <<<"${dirs[pip]}" || true)
@@ -240,7 +250,7 @@ dependabot_yml() {
 version: 2
 updates:
 EOF
-  for eco in npm bundler pip composer uv gomod cargo docker docker-compose terraform; do
+  for eco in npm bun bundler pip composer uv gomod cargo docker docker-compose terraform; do
     [[ -n ${dirs[$eco]:-} ]] || continue
     mapfile -t list < <(printf '%s' "${dirs[$eco]}" | sed '/^$/d' | sort -u)
     printf '  - package-ecosystem: %s\n' "$eco"
@@ -252,7 +262,7 @@ EOF
     fi
     printf '    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n    groups:\n'
     case $eco in
-      npm | bundler | pip | composer)
+      npm | bun | bundler | pip | composer)
         printf '      dependencies:\n        dependency-type: production\n        update-types: [minor, patch]\n'
         printf '      dev-dependencies:\n        dependency-type: development\n        update-types: [minor, patch]\n'
         printf '    commit-message:\n      prefix: fix\n      prefix-development: chore\n      include: scope\n\n' ;;
