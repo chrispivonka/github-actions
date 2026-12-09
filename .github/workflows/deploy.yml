@@ -178,6 +178,7 @@ jobs:
         working-directory: ${{ matrix.d.path }}
         env:
           DEPLOYMENT: ${{ toJSON(matrix.d) }}
+          STAGE: ${{ matrix.d.stage }}
           DEPLOY_URL: ${{ steps.deploy.outputs.url || steps.pages.outputs.page_url }}
           STACK_OUTPUTS: ${{ steps.deploy.outputs.outputs || '{}' }}
           NEON_URL: ${{ steps.neon.outputs.db_url }}
