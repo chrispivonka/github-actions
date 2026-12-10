@@ -10,7 +10,7 @@
 # For each repository:
 #   branch     default branch `main` (switches to an existing `main`, or renames the default)
 #   settings   squash merges, merged-branch clean-up, Actions permissions, the no-auto-merge
-#              label, environments (preview; production and automation on main only), security
+#              label, environments (production and automation, main only), security
 #              features and GitHub Pages from Actions where it deploys there (bootstrap-repo.sh)
 #   rules      main: CI must pass and review required (you and the app exempt); release tags
 #              immutable; older rulesets and classic branch protection removed (saved first)
@@ -559,7 +559,7 @@ scan_one() { # scan_one REPO: writes $work/status/REPO.json
         default_branch: $default, has_main: $has_main, default_ahead: $ahead,
         settings_ok: ($node.squashMergeAllowed and ($node.mergeCommitAllowed | not)
                       and ($node.rebaseMergeAllowed | not) and $node.deleteBranchOnMerge),
-        envs_missing: (["preview", "production", "automation"] - ($envs | split(" "))),
+        envs_missing: (["production", "automation"] - ($envs | split(" "))),
         label_ok: ($node.label != null),
         rulesets_missing: ($ours - $rulesets), other_rulesets: ($rulesets - $ours),
         classic_protection: ($node.defaultBranchRef.branchProtectionRule != null),
@@ -744,6 +744,11 @@ set_value() { # set_value REPO KIND NAME ENV(empty: repository) VALUE
   [[ -n $env ]] && where=(--env "$env")
   label="$kind $name ${env:-(repository)}"
   if $dry; then echo "would set $label"; return 0; fi
+  # Only repositories with preview deployments get a preview environment; create it (and only
+  # it: a bare PUT on an existing environment would reset its branch policy) before its first value.
+  if [[ -n $env ]] && ! gh api "repos/$owner/$r/environments/$env" >/dev/null 2>&1; then
+    gh api --method PUT "repos/$owner/$r/environments/$env" >/dev/null
+  fi
   if [[ $kind == var ]]; then
     gh variable set "$name" --repo "$owner/$r" "${where[@]}" --body "$value" >/dev/null
   else
