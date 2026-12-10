@@ -231,6 +231,14 @@ if grep -q -- "--draft --latest=false" "$GH_LOG"; then ok "component drafts aren
 expect "path exclusions" "$(released releases | jq -c 'map(.tag)')" '["app-v1.0.0"]'
 rm -rf "$repo" "$repo.log" "$bin" "$rel_out"; unset GH_LOG
 
+echo "release-version.sh"
+relver() { local env; env=$(mktemp); RELEASES=$1 NAME=$2 REF=${3:-} GITHUB_ENV=$env "$scripts/release-version.sh" >/dev/null 2>&1; awk '/<<EOF_/ { split($0, a, "<<"); getline v; printf "%s=%s ", a[1], v }' "$env"; rm -f "$env"; }
+two='[{"component":"www","tag":"www-v0.4.10","version":"0.4.10"},{"component":"db","tag":"db-v0.1.3","version":"0.1.3"}]'
+expect "a component's own release" "$(relver "$two" db)" "RELEASE_TAG=db-v0.1.3 RELEASE_VERSION=0.1.3 "
+expect "the repository's single release" "$(relver '[{"component":"","tag":"v1.2.0","version":"1.2.0"}]' site)" "RELEASE_TAG=v1.2.0 RELEASE_VERSION=1.2.0 "
+expect "a manual redeploy of a tag" "$(relver '[]' www www-v0.4.9)" "RELEASE_TAG=www-v0.4.9 RELEASE_VERSION=0.4.9 "
+expect "not a release" "$(relver '[]' www 0123abc)" ""
+
 echo "auto-merge.sh (merge mode)"
 bin=$(mktemp -d) && export GH_QUEUE=$bin/queue
 # Each gh call answers with the next queued line: "ok" or an API error message (exit 1).

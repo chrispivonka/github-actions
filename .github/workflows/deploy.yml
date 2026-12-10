@@ -20,6 +20,10 @@ on:
         description: Commit, branch or tag to deploy. Defaults to the triggering commit.
         type: string
         default: ""
+      releases:
+        description: The release job's releases (JSON list of {component, tag, version}); each deployment gets the one for its component as RELEASE_TAG and RELEASE_VERSION.
+        type: string
+        default: "[]"
       cleanup:
         description: Clean up after closed pull requests' previews instead of deploying.
         type: boolean
@@ -78,6 +82,13 @@ jobs:
           SECRET_NAMES: ${{ matrix.d.secrets }}
           OPTIONAL_SECRET_NAMES: ${{ matrix.d.optional-secrets }}
         run: '"$TOOLKIT/scripts/export-env.sh"'
+      # The release being shipped (RELEASE_TAG, RELEASE_VERSION), so builds can stamp their version.
+      - name: Release version
+        env:
+          RELEASES: ${{ inputs.releases }}
+          NAME: ${{ matrix.d.name }}
+          REF: ${{ inputs.ref }}
+        run: '"$TOOLKIT/scripts/release-version.sh"'
 
       # Toolchains: the project's own (from its version files), or a SAM template's runtimes.
       - id: setup

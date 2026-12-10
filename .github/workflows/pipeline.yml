@@ -223,6 +223,7 @@ jobs:
     with:
       deployments: ${{ needs.plan.outputs.production }}
       ref: ${{ github.event.inputs.ref || needs.release.outputs.sha }}
+      releases: ${{ needs.release.outputs.releases || '[]' }}
     secrets: inherit # zizmor: ignore[secrets-inherit] the only way GitHub Environment secrets reach a reusable workflow
 
   cleanup:

@@ -37,7 +37,7 @@ common:
     description: Names of the environment's secrets to expose to the build, deploy and post-deploy steps (variables are always exposed). Required in production; on previews, ones the preview environment doesn't have are skipped, so production-only secrets stay out of previews.
   post-deploy:
     default: ""
-    description: Shell commands run in `path` after deploying (smoke tests, extra publishing). DEPLOY_URL and STAGE (preview or production) are set.
+    description: Shell commands run in `path` after deploying (smoke tests, extra publishing). DEPLOY_URL and STAGE (preview or production) are set, and on release deploys RELEASE_TAG and RELEASE_VERSION, as for the build and deploy.
   url:
     default: ""
     description: URL to show for the deployment when the target doesn't report one.
