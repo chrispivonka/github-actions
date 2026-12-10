@@ -21,7 +21,9 @@
 #   actions      Actions on; workflows' GITHUB_TOKEN read-only unless a workflow asks for more,
 #                and unable to approve pull requests; first-time contributors' runs need approval
 #   labels       no-auto-merge (keeps merge-when-green away from a pull request)
-#   environments preview (any branch), production and automation (default branch only)
+#   environments production and automation (default branch only). No preview environment: GitHub
+#                creates it on a repository's first preview deploy, and setup.sh when it sets
+#                preview values, so production-only repositories never have one
 #   app          AUTOMATION_APP_ID variable; AUTOMATION_APP_PRIVATE_KEY in the automation
 #                environment and in Dependabot's secrets (Dependabot-triggered runs only see those)
 #   rulesets     main: CI must pass; main: review required (owner and the app exempt);
@@ -113,7 +115,6 @@ env_main_only() { # env_main_only NAME
     { grep -qx "$default_branch" <<<"$(gh api "repos/$repo/environments/$1/deployment-branch-policies" --jq '.branch_policies[].name')" ||
       gh api --method POST "repos/$repo/environments/$1/deployment-branch-policies" -f name="$default_branch" -f type=branch; }
 }
-run "preview (any branch)" -- gh api --method PUT "repos/$repo/environments/preview"
 run "production ($default_branch only)" -- env_main_only production
 run "automation ($default_branch only)" -- env_main_only automation
 

@@ -52,7 +52,9 @@ checkpoints that only exist to slow you down.
 8. **Two environments.** `preview` gets pull requests, each with its own URL where the host makes
    that cheap (Cloudflare, Vercel, Neon) and one shared slot elsewhere, and `production` gets
    `main`. No staging environment and no second branch: previews already answer "what will
-   this look like". (GitHub Pages deploys to the `github-pages` environment GitHub requires.)
+   this look like". A repository without previews has no `preview` environment; bootstrap creates
+   `production` and `automation` (the app's key), and `preview` appears with the first preview.
+   (GitHub Pages deploys to the `github-pages` environment GitHub requires.)
 
 ## Safety
 
