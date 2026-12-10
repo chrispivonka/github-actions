@@ -20,6 +20,7 @@
 #   SKIP_LABEL       label that opts a pull request out (default no-auto-merge)
 #   APP_ID           check mode: the automation app's ID; without one nothing is merged
 #   PR, SHA, TITLE   merge mode: values from check mode's outputs
+#   RETRY_DELAY      merge mode: seconds between retries, times the attempt (default 5)
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 : "${REPO:?}" "${GH_TOKEN:?}"
@@ -27,11 +28,27 @@ mode=${MODE:-check}
 
 if [[ $mode == merge ]]; then
   : "${PR:?}" "${SHA:?}" "${TITLE:?}"
-  gh api --method PUT "repos/$REPO/pulls/$PR/merge" \
-    -f merge_method=squash -f sha="$SHA" -f commit_title="$TITLE (#$PR)" -f commit_message="" \
-    --jq '{merged, sha, message}'
-  notice "Merged #$PR at $SHA."
-  exit 0
+  # Pull requests that go green together race: once one merges, GitHub can refuse the next.
+  # "Base branch was modified" clears on a retry. Conflicts, or a newer head commit, aren't
+  # failures: Dependabot rebases its own pull requests, and any push re-runs the pipeline and
+  # brings the pull request back here.
+  for attempt in 1 2 3; do
+    if out=$(gh api --method PUT "repos/$REPO/pulls/$PR/merge" \
+      -f merge_method=squash -f sha="$SHA" -f commit_title="$TITLE (#$PR)" -f commit_message="" \
+      --jq '{merged, sha, message}' 2>&1); then
+      printf '%s\n' "$out"
+      notice "Merged #$PR at $SHA."
+      exit 0
+    fi
+    case $out in
+      *"Base branch was modified"*) if ((attempt < 3)); then sleep $((attempt * ${RETRY_DELAY:-5})); fi ;;
+      *"merge conflicts"*) notice "Not merging #$PR: it conflicts with the base branch now. Dependabot rebases its own updates; rebase other pull requests."; exit 0 ;;
+      *"Head branch was modified"*) notice "Not merging #$PR: it has a newer commit than the one tested, which runs the pipeline again."; exit 0 ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\n' "$out" >&2
+  die "Merging #$PR failed."
 fi
 
 event=${GITHUB_EVENT_PATH:?}

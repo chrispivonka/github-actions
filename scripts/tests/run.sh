@@ -231,6 +231,19 @@ if grep -q -- "--draft --latest=false" "$GH_LOG"; then ok "component drafts aren
 expect "path exclusions" "$(released releases | jq -c 'map(.tag)')" '["app-v1.0.0"]'
 rm -rf "$repo" "$repo.log" "$bin" "$rel_out"; unset GH_LOG
 
+echo "auto-merge.sh (merge mode)"
+bin=$(mktemp -d) && export GH_QUEUE=$bin/queue
+# Each gh call answers with the next queued line: "ok" or an API error message (exit 1).
+printf '#!/usr/bin/env bash\nline=$(head -n1 "$GH_QUEUE"); sed -i.bak 1d "$GH_QUEUE"\n[[ $line == ok ]] && { echo "{\\"merged\\":true}"; exit 0; }\necho "{\\"message\\":\\"$line\\"}"; echo "gh: $line (HTTP 405)" >&2; exit 1\n' >"$bin/gh" && chmod +x "$bin/gh"
+merge() { printf '%s\n' "$@" >"$GH_QUEUE"; PATH="$bin:$PATH" MODE=merge REPO=o/r GH_TOKEN=t PR=7 SHA=abc TITLE="fix: x" RETRY_DELAY=0 "$scripts/auto-merge.sh" 2>&1; }
+out=$(merge ok) && [[ $out == *"Merged #7"* ]] && ok "merges" || bad "merges: $out"
+out=$(merge "Pull Request has merge conflicts") && [[ $out == *"conflicts with the base branch"* ]] && ok "conflicts are a notice, not a failure" || bad "conflicts are a notice: $out"
+out=$(merge "Head branch was modified. Review and try the merge again.") && [[ $out == *"newer commit"* ]] && ok "a newer head commit is a notice" || bad "a newer head commit is a notice: $out"
+out=$(merge "Base branch was modified. Review and try the merge again." ok) && [[ $out == *"Merged #7"* ]] && ok "retries when the base branch moved" || bad "retries when the base branch moved: $out"
+if out=$(merge "Base branch was modified." "Base branch was modified." "Base branch was modified."); then bad "gives up after three attempts"; else ok "gives up after three attempts"; fi
+if out=$(merge "Resource not accessible by integration"); then bad "other errors fail"; else ok "other errors fail"; fi
+rm -rf "$bin"; unset GH_QUEUE
+
 echo "deploy/build.sh"
 proj=$(mktemp -d)
 echo '{"scripts":{"build":"x"}}' >"$proj/package.json"

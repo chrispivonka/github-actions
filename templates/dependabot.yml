@@ -4,7 +4,7 @@
 #
 # Commit prefixes decide what ships: runtime dependency updates are `fix(deps)`, so merging
 # one releases and deploys a patch; dev-only and CI updates are `chore`/`ci`, so they don't.
-# Patch and minor updates merge themselves once green (merge-when-green.yml); majors wait.
+# Updates merge themselves once the pipeline passes (merge-when-green.yml), majors included.
 version: 2
 updates:
   - package-ecosystem: npm
