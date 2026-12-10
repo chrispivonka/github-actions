@@ -78,7 +78,7 @@ deploy: |
 | `path` | `.` | Project directory, relative to the repository root. |
 | `preview` |  | Also deploy pull requests to the `preview` environment. The default depends on the target. |
 | `secret-env` | `""` | Names of the environment's secrets to expose to the build, deploy and post-deploy steps (variables are always exposed). Required in production; on previews, ones the preview environment doesn't have are skipped, so production-only secrets stay out of previews. |
-| `post-deploy` | `""` | Shell commands run in `path` after deploying (smoke tests, extra publishing). DEPLOY_URL and STAGE (preview or production) are set. |
+| `post-deploy` | `""` | Shell commands run in `path` after deploying (smoke tests, extra publishing). DEPLOY_URL and STAGE (preview or production) are set, and on release deploys RELEASE_TAG and RELEASE_VERSION, as for the build and deploy. |
 | `url` | `""` | URL to show for the deployment when the target doesn't report one. |
 | `neon-branch` | `false` | Give each pull request's preview its own Neon database branch (made from the project's default branch, deleted when the pull request closes), which also makes previews one per pull request. Needs the NEON_PROJECT_ID variable and NEON_API_KEY secret. The branch's connection string is exposed to the build, deploy and post-deploy steps as neon-database-var, and in full as NEON_URL, NEON_URL_POOLED, NEON_HOST, NEON_HOST_POOLED. |
 | `neon-database-var` | `DATABASE_URL` | Name the preview's Neon connection string is exposed as (cloudflare-workers also passes it to the preview as a Worker var). |
@@ -299,6 +299,7 @@ Previews: on by default, one per pull request.
 |---|---|---|---|
 | `deployments` | string | **required** | JSON list of resolved deployments from scripts/plan.sh (all for the same environment). |
 | `ref` | string | `""` | Commit, branch or tag to deploy. Defaults to the triggering commit. |
+| `releases` | string | `[]` | The release job's releases (JSON list of {component, tag, version}); each deployment gets the one for its component as RELEASE_TAG and RELEASE_VERSION. |
 | `cleanup` | boolean | `false` | Clean up after closed pull requests' previews instead of deploying. |
 
 ### publish-release-assets.yml
