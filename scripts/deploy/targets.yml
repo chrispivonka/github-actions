@@ -163,10 +163,12 @@ targets:
 
   cloudflare-workers:
     description: >-
-      Cloudflare Workers with the project's own wrangler. Production syncs secrets, applies D1
-      migrations, runs migrate-command, then `wrangler deploy`. Previews upload a version with a
-      `pr-<number>` alias: a separate URL per pull request that never takes production traffic.
-      Environment variable: CLOUDFLARE_ACCOUNT_ID. Secret: CLOUDFLARE_API_TOKEN.
+      Cloudflare Workers with the project's own CLI: `cf` when the project has
+      cloudflare.config.ts (Cloudflare Vite plugin 2 and later, deploying the build's
+      .cloudflare/output as is), otherwise wrangler. Production syncs secrets, applies D1
+      migrations (wrangler only), runs migrate-command, then deploys. Previews upload a version
+      with a `pr-<number>` alias: a separate URL per pull request that never takes production
+      traffic. Environment variable: CLOUDFLARE_ACCOUNT_ID. Secret: CLOUDFLARE_API_TOKEN.
     preview: true
     fixed:
       secrets: CLOUDFLARE_API_TOKEN
@@ -174,25 +176,28 @@ targets:
     options:
       build:
         default: build
-        description: package.json script run before wrangler if the project defines it; empty for none.
+        description: package.json script run before deploying if the project defines it; empty for none.
       build-command:
         default: ""
-        description: Shell command run before wrangler instead.
+        description: Shell command run before deploying instead.
       wrangler-config:
         default: ""
-        description: Path to the wrangler config, if not the default.
+        description: Path to the wrangler config, if not the default (wrangler projects only).
       wrangler-env:
         default: ""
-        description: Wrangler environment (--env), if the config defines several.
+        description: Wrangler environment (--env), if the config defines several (wrangler projects only).
+      cf-mode:
+        default: production
+        description: The mode the build recorded, passed to `cf --mode` (cf projects only). Vite builds record production unless built with --mode.
       d1-database:
         default: ""
-        description: D1 database whose migrations are applied before a production deploy.
+        description: D1 database whose migrations are applied before a production deploy (wrangler projects only; with cf, run `cf d1 migrations apply` in migrate-command).
       migrate-command:
         default: ""
         description: Shell command that migrates the database before deploying (on previews with neon-branch, against the pull request's branch).
       sync-secrets:
         default: ""
-        description: Secret names copied into the Worker before a production deploy, so GitHub stays the source of truth.
+        description: Secret names copied into the Worker on each production deploy, so GitHub stays the source of truth. cf projects must declare them in cloudflare.config.ts (bindings.secret()).
 
   vercel:
     description: >-

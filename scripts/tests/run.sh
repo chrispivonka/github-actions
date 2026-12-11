@@ -261,6 +261,59 @@ expect "build-command wins" "$(build '{"build":"build","build-command":"echo cus
 expect "skips a missing script" "$(build '{"build":"bundle"}')" 'Nothing to build (no "bundle" script in package.json).'
 rm -rf "$proj"
 
+echo "deploy/cloudflare-workers.sh"
+cw=$(mktemp -d)
+# A stand-in package runner: logs each CLI call, keeps a copy of any secrets file and writes the
+# JSON records cf and wrangler write, so the script's choices and its URL handling are visible.
+cat >"$cw/run" <<'EOF'
+#!/usr/bin/env bash
+[[ $2 == --version ]] && exit 0
+echo "$*" >>"$CW_LOG"
+args=("$@")
+for i in "${!args[@]}"; do [[ ${args[$i]} == --secrets-file ]] && cat "${args[$((i + 1))]}" >>"$CW_LOG"; done
+[[ "$2 $3" == "secret bulk" ]] && cat "$4" >>"$CW_LOG"
+case "$*" in
+  *"versions upload"* | *"versions create"*) echo '{"type":"version-upload","version_id":"v1","preview_alias_url":"https://pr-7-site.example.workers.dev"}' >>"$WRANGLER_OUTPUT_FILE_PATH" ;;
+  *" deploy "* | *" deploy") echo '{"type":"deploy","version_id":"v1","targets":["site.example.workers.dev"]}' >>"$WRANGLER_OUTPUT_FILE_PATH" ;;
+esac
+EOF
+chmod +x "$cw/run"
+cfw() { # cfw STAGE DEPLOYMENT [cf]: runs the target; prints its CLI calls, then "url=<url>"
+  local dir=$cw/proj out=$cw/out
+  rm -rf "$dir" && mkdir -p "$dir" && : >"$cw/log" && : >"$out"
+  [[ ${3:-} == cf ]] && touch "$dir/cloudflare.config.ts"
+  (cd "$dir" && CW_LOG=$cw/log EXEC="$cw/run" RUNNER_TEMP=$cw GITHUB_OUTPUT=$out GITHUB_SHA=abcdef1 GITHUB_RUN_ID=9 \
+    GITHUB_REPOSITORY=o/r STAGE=$1 PR=7 NEON_URL=${NEON:-} API_KEY=k DEPLOYMENT=$2 \
+    "$scripts/deploy/cloudflare-workers.sh" >/dev/null 2>&1) || { echo "failed"; return; }
+  cat "$cw/log"; awk '/^url<</ { getline v; print "url=" v }' "$out"
+}
+opts='{"neon-database-var":"DATABASE_URL","cf-mode":"production","sync-secrets":"API_KEY","url":""}'
+expect "cf preview: a version with the PR alias, the Neon URL as a declared secret" "$(NEON=postgres://x cfw preview "$opts" cf)" \
+'cf workers versions create --prebuilt --mode production --preview-alias pr-7 --message o/r abcdef1 (run 9) --secrets-file '"$cw"'/worker-secrets.json
+{
+  "DATABASE_URL": "postgres://x"
+}
+url=https://pr-7-site.example.workers.dev'
+expect "cf production: deploys the build with the synced secrets" "$(cfw production "$opts" cf)" \
+'cf deploy --prebuilt --mode production --message o/r abcdef1 (run 9) --secrets-file '"$cw"'/worker-secrets.json
+{
+  "API_KEY": "k"
+}
+url=https://site.example.workers.dev'
+expect "cf refuses wrangler-only options" "$(cfw production '{"cf-mode":"production","wrangler-config":"w.json"}' cf)" failed
+expect "wrangler preview is unchanged" "$(NEON=postgres://x cfw preview "$opts")" \
+'wrangler versions upload --preview-alias pr-7 --message o/r abcdef1 (run 9) --var DATABASE_URL:postgres://x
+url=https://pr-7-site.example.workers.dev'
+expect "wrangler production is unchanged" "$(cfw production '{"sync-secrets":"API_KEY","d1-database":"db","url":"https://example.com"}')" \
+'wrangler secret bulk '"$cw"'/worker-secrets.json
+{
+  "API_KEY": "k"
+}
+wrangler d1 migrations apply db --remote
+wrangler deploy --message o/r abcdef1 (run 9)
+url=https://example.com'
+rm -rf "$cw"
+
 echo "pipeline.yml"
 pipeline=$root/.github/workflows/pipeline.yml ci=$root/.github/workflows/ci.yml
 if [[ $(yq -o=json '.on.workflow_call.inputs' "$ci") == "$(yq -o=json '.on.workflow_call.inputs | with_entries(select(.key as $k | load("'"$ci"'").on.workflow_call.inputs | has($k)))' "$pipeline")" ]]; then
