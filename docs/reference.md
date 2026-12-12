@@ -143,7 +143,7 @@ Previews: on by default, one per pull request.
 | `cf-mode` | `production` | The mode the build recorded, passed to `cf --mode` (cf projects only). Vite builds record production unless built with --mode. |
 | `d1-database` | `""` | D1 database whose migrations are applied before a production deploy (wrangler projects only; with cf, run `cf d1 migrations apply` in migrate-command). |
 | `migrate-command` | `""` | Shell command that migrates the database before deploying (on previews with neon-branch, against the pull request's branch). |
-| `sync-secrets` | `""` | Secret names copied into the Worker on each production deploy, so GitHub stays the source of truth. cf projects must declare them in cloudflare.config.ts (bindings.secret()). |
+| `sync-secrets` | `""` | Secret names copied into the Worker on each production deploy, so GitHub stays the source of truth (no need to list them in secret-env too). cf projects must declare them in cloudflare.config.ts (bindings.secret()). |
 
 ### github-pages
 
