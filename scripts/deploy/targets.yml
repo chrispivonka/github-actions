@@ -197,7 +197,7 @@ targets:
         description: Shell command that migrates the database before deploying (on previews with neon-branch, against the pull request's branch).
       sync-secrets:
         default: ""
-        description: Secret names copied into the Worker on each production deploy, so GitHub stays the source of truth. cf projects must declare them in cloudflare.config.ts (bindings.secret()).
+        description: Secret names copied into the Worker on each production deploy, so GitHub stays the source of truth (no need to list them in secret-env too). cf projects must declare them in cloudflare.config.ts (bindings.secret()).
 
   vercel:
     description: >-

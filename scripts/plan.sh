@@ -74,7 +74,8 @@ resolved=$(jq -c --argjson s "$schema" '
                elif .path != "." then (.path | rtrimstr("/") | split("/") | last)
                else .target end)
     | ."per-pr-preview" = (."per-pr-preview" or ."neon-branch")
-    | .secrets = ([.secrets, ."secret-env", (."sync-secrets" // "")] | map(select(. != "")) | join(" "))
+    | .secrets = ([.secrets, ."secret-env", (."sync-secrets" // "")] | join(" ") | split(" ") | map(select(. != ""))
+                | reduce .[] as $n ([]; if index([$n]) then . else . + [$n] end) | join(" "))
     | ."optional-secrets" = (."sync-env" // "")
   ]' <<<"$deploy")
 

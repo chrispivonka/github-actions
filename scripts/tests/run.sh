@@ -177,6 +177,8 @@ expect "required secrets" "$(planned production | jq -r '.[0].secrets')" VERCEL_
 DEPLOY=$'- target: cloudflare-workers\n  secret-env: DB_ADMIN' PR_NUMBER=7 plan
 expect "secret-env required in production" "$(planned production | jq -r '.[0].secrets')" "CLOUDFLARE_API_TOKEN DB_ADMIN"
 expect "secret-env optional on previews" "$(planned preview | jq -c '.[0] | [.secrets, ."optional-secrets"]')" '["CLOUDFLARE_API_TOKEN","DB_ADMIN"]'
+DEPLOY=$'- target: cloudflare-workers\n  secret-env: A B\n  sync-secrets: B C' plan
+expect "lists each secret once" "$(planned production | jq -r '.[0].secrets')" "CLOUDFLARE_API_TOKEN A B C"
 DEPLOY=$'- target: script\n  command: ./deploy.sh\n  preview: true\n  neon-branch: true\n  neon-role: app_owner' PR_NUMBER=9 plan
 expect "a Neon branch makes previews per pull request" "$(planned preview | jq -r '.[0].concurrency')" deploy-o/r-preview-script-pr-9
 expect "Neon options reach any target" "$(planned cleanup | jq -c 'map([.target, ."neon-role"])')" '[["script","app_owner"]]'
