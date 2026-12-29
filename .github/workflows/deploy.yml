@@ -140,7 +140,7 @@ jobs:
           database: ${{ matrix.d.neon-database }}
           expires_at: ${{ steps.expiry.outputs.at }}
       - if: matrix.d.aws
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           # The deployment's aws-role names the variable (or secret) holding the role ARN.
           role-to-assume: ${{ vars[matrix.d.aws-role] || secrets[matrix.d.aws-role] }} # zizmor: ignore[overprovisioned-secrets] one named secret
@@ -177,7 +177,7 @@ jobs:
           VARS_JSON: ${{ toJSON(vars) }}
         run: '"$TOOLKIT/scripts/deploy/$TARGET.sh"'
       - if: matrix.d.target == 'github-pages'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ matrix.d.path }}/${{ matrix.d.output-dir }}
       - id: pages
